@@ -1304,7 +1304,12 @@ class PumpSteerSensor(RestoreEntity):
         ramp_out = max(RAMP_MIN_MINUTES, ramp_in * RAMP_OUT_FACTOR)
 
         comfort_floor = self._comfort_floor(target, aggressiveness)
-        comfort_floor_reached = indoor < comfort_floor
+        # The learned model may only release or prevent price braking.
+        # Existing measured comfort protection remains authoritative.
+        predictive_guard = self._thermal_model.predictive_brake_guard(
+            indoor, outdoor, comfort_floor, ramp_out
+        )
+        comfort_floor_reached = indoor < comfort_floor or predictive_guard
         forecast_temps = await self._forecast_temps()
 
         # Compute ThermalOutlook for preheat gating (block 5b).
