@@ -691,7 +691,10 @@ class ThermalModel:
 
 
     def predictive_brake_guard(
-        self, indoor: float, outdoor: float, comfort_floor: float,
+        self,
+        indoor: float,
+        outdoor: float,
+        comfort_floor: float,
         release_minutes: float,
     ) -> bool:
         """Only veto braking when a validated model forecasts a comfort risk.
@@ -699,9 +702,9 @@ class ThermalModel:
         Use a short constant-outdoor horizon covering the release ramp.
         Never authorize additional braking or override the measured floor.
         """
-        if not all(math.isfinite(v) for v in (
-            indoor, outdoor, comfort_floor, release_minutes
-        )):
+        if not all(
+            math.isfinite(v) for v in (indoor, outdoor, comfort_floor, release_minutes)
+        ):
             return False
         if (
             not self.is_valid
