@@ -1,10 +1,13 @@
 """Regression tests for the conservative learned brake veto."""
+
 import importlib.util
 import sys
 import unittest
 from pathlib import Path
 
-path = Path(__file__).resolve().parents[1] / "custom_components/pumpsteer/thermal_model.py"
+path = (
+    Path(__file__).resolve().parents[1] / "custom_components/pumpsteer/thermal_model.py"
+)
 spec = importlib.util.spec_from_file_location("spinnis_guard_model", path)
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
