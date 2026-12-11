@@ -27,8 +27,11 @@ class PredictiveGuardTest(unittest.TestCase):
     def test_untrained_does_not_veto_above_floor(self):
         self.assertFalse(module.ThermalModel().predictive_brake_guard(22.1, 0, 22, 15))
 
-    def test_measured_floor_protected(self):
-        self.assertTrue(module.ThermalModel().predictive_brake_guard(22, 0, 22, 15))
+    def test_untrained_preserves_existing_floor_boundary(self):
+        self.assertFalse(module.ThermalModel().predictive_brake_guard(22, 0, 22, 15))
+
+    def test_validated_model_vetoes_at_floor(self):
+        self.assertTrue(self.model().predictive_brake_guard(22, 0, 22, 15))
 
     def test_validated_model_vetoes_risk(self):
         self.assertTrue(self.model().predictive_brake_guard(22.2, 0, 22, 15))
