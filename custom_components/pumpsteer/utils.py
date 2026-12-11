@@ -87,9 +87,19 @@ def get_state(
 
 
 def get_temperature(
-    hass: HomeAssistant, entity_id: str, reported_after: Optional[datetime] = None
+    hass: HomeAssistant,
+    entity_id: str | list[str],
+    reported_after: Optional[datetime] = None,
 ) -> Optional[float]:
     """Read a numeric, non-restored temperature; HA report time is not measurement time."""
+    if isinstance(entity_id, (list, tuple)):
+        values = [
+            get_temperature(hass, item, reported_after)
+            for item in dict.fromkeys(entity_id)
+            if isinstance(item, str)
+        ]
+        valid = [value for value in values if value is not None]
+        return math.fsum(valid) / len(valid) if valid else None
     if not entity_id:
         return None
     entity = hass.states.get(entity_id)
