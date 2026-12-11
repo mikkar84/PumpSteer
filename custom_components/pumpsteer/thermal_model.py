@@ -689,7 +689,6 @@ class ThermalModel:
         predicted = indoor - drop
         return predicted >= comfort_floor
 
-
     def predictive_brake_guard(
         self,
         indoor: float,
