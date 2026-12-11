@@ -703,8 +703,6 @@ class ThermalModel:
             indoor, outdoor, comfort_floor, release_minutes
         )):
             return False
-        if indoor <= comfort_floor:
-            return True
         if (
             not self.is_valid
             or self.validated_sessions < 3
