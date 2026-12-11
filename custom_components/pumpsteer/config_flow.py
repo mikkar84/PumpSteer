@@ -33,7 +33,13 @@ class PumpSteerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Required("indoor_temp_entity"): selector(
-                        {"entity": {"domain": "sensor", "device_class": "temperature"}}
+                        {
+                            "entity": {
+                                "domain": "sensor",
+                                "device_class": "temperature",
+                                "multiple": True,
+                            }
+                        }
                     ),
                     vol.Required("real_outdoor_entity"): selector(
                         {"entity": {"domain": "sensor", "device_class": "temperature"}}
@@ -69,6 +75,12 @@ class PumpSteerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             entity_id = user_input.get(field)
             if not entity_id:
                 errors[field] = "required"
+                continue
+            if field == "indoor_temp_entity" and isinstance(entity_id, list):
+                if not all(self._entity_exists(item) for item in entity_id):
+                    errors[field] = "entity_not_found"
+                elif not any(self._entity_available(item) for item in entity_id):
+                    errors[field] = "entity_unavailable"
                 continue
             if not self._entity_exists(entity_id):
                 errors[field] = "entity_not_found"
