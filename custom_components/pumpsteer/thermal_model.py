@@ -688,3 +688,32 @@ class ThermalModel:
         drop = self.predict_drop(indoor, outdoor, brake_duration_minutes)
         predicted = indoor - drop
         return predicted >= comfort_floor
+
+    def predictive_brake_guard(
+        self,
+        indoor: float,
+        outdoor: float,
+        comfort_floor: float,
+        release_minutes: float,
+    ) -> bool:
+        """Only veto braking when a validated model forecasts a comfort risk.
+
+        Use a short constant-outdoor horizon covering the release ramp.
+        Never authorize additional braking or override the measured floor.
+        """
+        if not all(
+            math.isfinite(v) for v in (indoor, outdoor, comfort_floor, release_minutes)
+        ):
+            return False
+        if (
+            not self.is_valid
+            or self.validated_sessions < 3
+            or self.confidence < 0.65
+            or self.prediction_mae is None
+            or self.prediction_mae > 0.3
+        ):
+            return False
+        horizon = max(15.0, min(60.0, release_minutes + 5.0))
+        drop = self.predict_drop(indoor, outdoor, horizon)
+        margin = max(0.1, self.prediction_mae)
+        return indoor - drop - margin <= comfort_floor
