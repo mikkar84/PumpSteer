@@ -98,17 +98,32 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                         "mpc_strategy",
                         default=current_data.get("mpc_strategy", "on_off"),
                     ): selector(
-                        {"select": {"options": ["on_off", "modulating"], "mode": "dropdown"}}
+                        {
+                            "select": {
+                                "options": ["on_off", "modulating"],
+                                "mode": "dropdown",
+                            }
+                        }
                     ),
                     vol.Optional(
                         "pulse_power_entity",
-                        description={"suggested_value": current_data.get("pulse_power_entity")},
+                        description={
+                            "suggested_value": current_data.get("pulse_power_entity")
+                        },
                     ): selector({"entity": {"domain": "sensor", "device_class": "power"}}),
                     vol.Optional(
                         "compressor_step_w",
                         default=current_data.get("compressor_step_w", 0),
                     ): selector(
-                        {"number": {"min": 0, "max": 10000, "step": 50, "unit_of_measurement": "W", "mode": "box"}}
+                        {
+                            "number": {
+                                "min": 0,
+                                "max": 10000,
+                                "step": 50,
+                                "unit_of_measurement": "W",
+                                "mode": "box",
+                            }
+                        }
                     ),
                     vol.Optional(
                         "notify_service",
