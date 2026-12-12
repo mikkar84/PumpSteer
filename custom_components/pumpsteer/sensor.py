@@ -1248,9 +1248,9 @@ class PumpSteerSensor(RestoreEntity):
 
     async def async_reset_thermal_learning(self) -> None:
         """Reset learned cooling parameters, not PI or physical output."""
-        from homeassistant.exceptions import HomeAssistantError
-
         if self._update_in_progress:
+            from homeassistant.exceptions import HomeAssistantError
+
             raise HomeAssistantError("Control update in progress; retry reset.")
         self._thermal_model = ThermalModel()
         self._thermal_learning_active = False
