@@ -1113,34 +1113,73 @@ class PumpSteerPanel extends HTMLElement {
     if (!this._thermos) return "";
     const sv = this._t === TEXT.sv;
     const m = a.empc_observation || {};
+    const tr = (s, e) => sv ? s : e;
     const labels = {
-      disabled: sv ? "Av" : "Off",
-      observation: sv ? "Observation" : "Observation",
-      insufficient_forecast: sv ? "Otillräcklig prognos" : "Insufficient forecast",
-      outside_comfort_band: sv ? "Utanför komfortbandet" : "Outside comfort band",
-      no_feasible_plan: sv ? "Ingen genomförbar plan" : "No feasible plan",
-      no_terminal_recovery: sv ? "Otillräcklig återhämtning" : "Insufficient recovery",
+      disabled: tr("Av", "Off"),
+      observation: tr("Observation", "Observation"),
+      insufficient_forecast: tr("Otillräcklig prognos", "Insufficient forecast"),
+      outside_comfort_band: tr("Utanför komfortbandet", "Outside comfort band"),
+      no_feasible_plan: tr("Ingen genomförbar plan", "No feasible plan"),
+      no_terminal_recovery: tr("Otillräcklig återhämtning", "Insufficient recovery"),
+      unsupported_price_unit: tr("Elprisenhet stöds inte", "Unsupported price unit"),
+      observation_error: tr("Prognosfel", "Forecast error"),
+      learning_reset: tr("Modell återställd", "Model reset"),
+      invalid_inputs: tr("Ogiltiga indata", "Invalid inputs"),
     };
-    const ts = Array.isArray(m.temperatures) ? m.temperatures : [];
-    const hs = Array.isArray(m.heat_fractions) ? m.heat_fractions : [];
-    const target = num(a.target_temperature);
-    const valid = m.status === "observation" && ts.length > 0 && ts.length === hs.length && ts.every(Number.isFinite) && hs.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && target !== null;
-    const line = valid ? ts.map((v, i) => ((i+1)*320/ts.length).toFixed(2) + "," + (50-(v-target)*80).toFixed(2)).join(" ") : "";
-    const bars = valid ? hs.map((v,i) => '<rect x="'+(i*320/hs.length).toFixed(2)+'" y="'+(130-v*22).toFixed(2)+'" width="'+(320/hs.length).toFixed(2)+'" height="'+(v*22).toFixed(2)+'" fill="var(--primary-color)" opacity=".65"/>').join("") : "";
+    const ts = m.temperatures, hs = m.heat_fractions, ds = m.slot_hours, ps = m.prices;
+    const initial = m.initial_temperature, target = m.target_temperature;
+    const epoch = Date.parse(m.forecast_start);
+    const valid = m.status === "observation" && Number.isFinite(epoch)
+      && Number.isFinite(initial) && Number.isFinite(target)
+      && Array.isArray(ts) && ts.length > 0
+      && [ts, hs, ds, ps].every(v => Array.isArray(v) && v.length === ts.length && v.every(Number.isFinite))
+      && ds.every(v => v > 0 && v <= 1) && hs.every(v => v >= 0 && v <= 1);
+    let chart = "";
+    if (valid) {
+      const elapsed = [0];
+      ds.forEach(d => elapsed.push(elapsed[elapsed.length - 1] + d));
+      const total = elapsed[elapsed.length - 1];
+      const left = 48, right = 412, width = right - left;
+      const x = h => left + h / total * width;
+      const lo = Math.floor(Math.min(target-.5, initial, ...ts)*2)/2;
+      const hi = Math.ceil(Math.max(target+.5, initial, ...ts)*2)/2;
+      const y = t => 112 - (t-lo)/(hi-lo)*84;
+      const fmt = v => Number(v).toFixed(1);
+      const grid = [target-.5,target,target+.5].map((t,i) =>
+        '<path d="M'+left+' '+y(t)+' H'+right+'" stroke="currentColor" opacity=".35" stroke-dasharray="'+(i===1?'2 3':'5 3')+'"/><text x="43" y="'+(y(t)+3)+'" text-anchor="end">'+fmt(t)+'</text>').join("");
+      const line = [initial,...ts].map((t,i)=>x(elapsed[i])+","+y(t)).join(" ");
+      const pLo = Math.min(0,...ps), pHi = Math.max(.01,...ps);
+      const py = p => 220-(p-pLo)/(pHi-pLo)*63;
+      const price = ps.map((p,i)=> (i===0?'M':'L')+x(elapsed[i])+' '+py(p)+' H'+x(elapsed[i+1])).join(" ");
+      const heat = hs.map((v,i)=>'<rect x="'+x(elapsed[i])+'" y="'+(263-v*22)+'" width="'+(x(elapsed[i+1])-x(elapsed[i]))+'" height="'+(v*22)+'" fill="var(--primary-color)" opacity=".8"/>').join("");
+      const marks = Array.from({length:5},(_,i)=>total*i/4).map((h,i)=>{
+        const date=new Date(epoch+h*3600000);
+        const label=date.toLocaleTimeString(sv?"sv-SE":"en-GB",{hour:"2-digit",minute:"2-digit",timeZone:this._hass?.config?.time_zone || "Europe/Stockholm"});
+        return '<path d="M'+x(h)+' 28 V263" stroke="currentColor" opacity=".1"/><text x="'+x(h)+'" y="280" text-anchor="'+(i===0?'start':i===4?'end':'middle')+'">'+esc(label)+'</text>';
+      }).join("");
+      const fmtPrice = p => p.toFixed(2);
+      chart = `<div class="stat-row"><span>${tr("Planeringshorisont","Horizon")}</span><b>${this._fmt(total)} h</b></div>
+        <div class="stat-row"><span>${tr("Beräknat temperaturintervall","Predicted temperature range")}</span><b>${this._fmt(m.minimum_temperature)}–${this._fmt(m.maximum_temperature)} °C</b></div>
+        <svg viewBox="0 0 424 290" width="100%" role="img" aria-label="${tr("Temperatur, elpris och planerade värmeperioder","Temperature, price and planned heating periods")}" style="font-size:10px;fill:currentColor">
+          <text x="48" y="15" font-weight="600">${tr("Inomhustemperatur (°C)","Indoor temperature (°C)")}</text>
+          <rect x="48" y="${y(target+.5)}" width="${width}" height="${y(target-.5)-y(target+.5)}" fill="var(--primary-color)" opacity=".08"/>
+          ${marks}${grid}<polyline points="${line}" stroke="var(--primary-color)" stroke-width="2" fill="none"/>
+          <text x="48" y="143" font-weight="600">${tr("Elpris (SEK/kWh)","Price (SEK/kWh)")}</text>
+          <text x="43" y="160" text-anchor="end">${fmtPrice(pHi)}</text><text x="43" y="223" text-anchor="end">${fmtPrice(pLo)}</text>
+          <path d="M48 ${py(0)} H412" stroke="currentColor" opacity=".25"/><path d="${price}" stroke="#d97706" stroke-width="2" fill="none"/>
+          <text x="48" y="236" font-weight="600">${tr("Planerad värmetillförsel","Planned heat input")}</text>
+          <text x="43" y="250" text-anchor="end">${tr("På","On")}</text><text x="43" y="264" text-anchor="end">${tr("Av","Off")}</text>
+          <path d="M48 263 H412" stroke="currentColor" opacity=".3"/>${heat}
+        </svg>
+        <div class="small muted">${tr("Blå kurva: temperatur. Orange: elpris. Blå staplar: modellens värmeperioder. Streckade linjer: börvärde och komfortgränser. Ingen faktisk kompressordrift visas.","Blue line: temperature. Orange: price. Blue bars: modelled heating periods. Dashed lines: target and comfort limits. Actual compressor operation is not shown.")}</div>`;
+    }
     return `<section class="card">
-      <h2>MPC · ${sv ? "Ekonomisk optimering" : "Economic optimization"}</h2>
+      <h2>MPC · ${tr("Ekonomisk optimering","Economic optimization")}</h2>
       <div class="stat-row"><span>Status</span><strong>${esc(labels[m.status] || m.status || "–")}</strong></div>
-      <p class="small muted">${sv ? "Endast observation – skickar inga styrsignaler. Uppvärmningskapaciteten är ännu inte kalibrerad." : "Observation only – no control commands. Heating capacity is not yet calibrated."}</p>
-      ${valid ? `<div class="stat-row"><span>${sv ? "Planeringshorisont" : "Horizon"}</span><span>${this._fmt(m.horizon_hours)} h</span></div>
-      <div class="stat-row"><span>${sv ? "Beräknad värmeandel nu" : "Planned heat fraction now"}</span><span>${this._fmt(m.first_heat_fraction*100,0)} %</span></div>
-      <div class="stat-row"><span>${sv ? "Temperaturprognos" : "Temperature forecast"}</span><span>${this._fmt(m.minimum_temperature)}–${this._fmt(m.maximum_temperature)} °C</span></div>
-      <svg viewBox="0 0 320 134" width="100%" role="img" aria-label="MPC temperature and relative heat forecast">
-        <rect x="0" y="10" width="320" height="80" fill="var(--primary-color)" opacity=".07"/>
-        <path d="M0 10 H320 M0 50 H320 M0 90 H320" stroke="currentColor" opacity=".25" stroke-dasharray="4 4"/>
-        <polyline points="${line}" stroke="var(--primary-color)" stroke-width="2" fill="none"/>
-        ${bars}
-      </svg><div class="small muted">${sv ? "Kurva: temperatur. Staplar: relativ värmetillförsel (inte kompressordrift)." : "Line: temperature. Bars: relative heat input (not compressor runtime)."}</div>` : ""}
-      <div class="stat-row"><span>${sv ? "Avsvalningsmodell" : "Cooling model"}</span><span>${m.cooling_model_valid ? (sv ? "Inlärd" : "Fitted") : (sv ? "Ej validerad" : "Unvalidated")}</span></div>
+      <p class="small muted">${tr("Experimentell prognos. Inga styrsignaler skickas. Uppvärmningskapaciteten är ännu inte kalibrerad.","Experimental forecast. No control commands. Heating capacity is not yet calibrated.")}</p>
+      ${chart}
+      <div class="stat-row"><span>${tr("Avsvalningsmodell","Cooling model")}</span><span>${m.cooling_model_valid ? tr("Inlärd","Fitted") : tr("Ej inlärd","Not fitted")}</span></div>
+      <div class="stat-row"><span>${tr("Minsta modellperiod","Minimum model interval")}</span><span>${Number.isFinite(m.minimum_run_minutes) ? m.minimum_run_minutes+" min" : "–"}</span></div>
     </section>`;
   }
 
