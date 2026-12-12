@@ -1552,8 +1552,14 @@ class PumpSteerSensor(RestoreEntity):
                     self._empc_observation = {"status": "insufficient_forecast"}
                 else:
                     self._empc_observation = plan(
-                        indoor, target, steps, self._thermal_model.k, aggressiveness
+                        indoor,
+                        target,
+                        steps,
+                        self._thermal_model.k,
+                        aggressiveness,
+                        on_off=True,
                     )
+                    self._empc_observation["forecast_start"] = now.isoformat()
                     self._empc_observation["cooling_model_valid"] = (
                         self._thermal_model.is_valid
                     )
