@@ -162,6 +162,9 @@ class PumpSteerSensor(RestoreEntity):
         self._pi = PIController()
         self._pi_precool_paused: bool = False
         self._thermal_model = ThermalModel()
+        self._pulse_detector = None
+        self._pulse_config = None
+        self._pulse_unsub = None
         # Thermal Learning is observational and cannot change control output.
         self._thermal_learning_active: bool = False
         self._thermal_learning_reason: str = "not_evaluated"
@@ -331,6 +334,8 @@ class PumpSteerSensor(RestoreEntity):
             self.async_options_update_listener
         )
 
+        self._configure_pulse()
+
         # Restore basic state (fake temp + attributes).
         last = await self.async_get_last_state()
         if last is not None:
@@ -428,6 +433,9 @@ class PumpSteerSensor(RestoreEntity):
     async def async_will_remove_from_hass(self) -> None:
         """Cancel options update listener on unload."""
         self._temperature_unloaded = True
+        if self._pulse_unsub is not None:
+            self._pulse_unsub()
+            self._pulse_unsub = None
         self._input_temperatures = {}
         async_dispatcher_send(self.hass, self._input_temperature_signal)
         if self._remove_start_listener is not None:
@@ -443,6 +451,7 @@ class PumpSteerSensor(RestoreEntity):
     ) -> None:
         """Handle updated options."""
         self._config_entry = entry
+        self._configure_pulse()
         if self._update_in_progress:
             self._options_update_pending = True
             return
@@ -490,6 +499,62 @@ class PumpSteerSensor(RestoreEntity):
             STARTUP_REPORT_GRACE_MINUTES,
         )
         return None
+
+    def _configure_pulse(self) -> None:
+        """Attach an optional passive high-frequency power listener."""
+        cfg = self._cfg()
+        entity = cfg.get("pulse_power_entity")
+        step = safe_float(cfg.get("compressor_step_w"))
+        signature = (entity, step)
+        if signature == self._pulse_config:
+            return
+        self._pulse_config = signature
+        if self._pulse_unsub is not None:
+            self._pulse_unsub()
+            self._pulse_unsub = None
+        self._pulse_detector = None
+        if not entity or step is None or not 250 < step <= 10000:
+            return
+        try:
+            from homeassistant.helpers.event import async_track_state_change_event
+
+            from .power_signature import PowerSignature
+
+            self._pulse_detector = PowerSignature(step)
+            self._pulse_unsub = async_track_state_change_event(
+                self.hass, [entity], self._pulse_event
+            )
+        except Exception:
+            self._pulse_detector = None
+            _LOGGER.debug("Pulse observation setup failed", exc_info=True)
+
+    @callback
+    def _pulse_event(self, event) -> None:
+        """Read only live W/kW samples; never call an actuator."""
+        detector = self._pulse_detector
+        if detector is None:
+            return
+        state = event.data.get("new_state")
+        if state is None:
+            detector.invalidate()
+            return
+        watts = safe_float(state.state)
+        unit = state.attributes.get("unit_of_measurement")
+        if watts is None or unit not in ("W", "kW"):
+            detector.invalidate()
+            return
+        if unit == "kW":
+            watts *= 1000
+        stamp = getattr(state, "last_reported", None) or state.last_updated
+        detector.observe(stamp.timestamp(), watts)
+
+    def _pulse_diagnostics(self, now: datetime) -> dict:
+        detector = self._pulse_detector
+        if detector is None:
+            return {"status": "not_configured"}
+        if detector.last_time is not None and now.timestamp() - detector.last_time > 30:
+            detector.invalidate()
+        return {"status": "observation", **detector.diagnostics()}
 
     def _cfg(self) -> Dict[str, Any]:
         return {**self._config_entry.data, **self._config_entry.options}
@@ -1557,7 +1622,7 @@ class PumpSteerSensor(RestoreEntity):
                         steps,
                         self._thermal_model.k,
                         aggressiveness,
-                        on_off=True,
+                        on_off=cfg.get("mpc_strategy", "on_off") != "modulating",
                     )
                     self._empc_observation["forecast_start"] = now.isoformat()
                     self._empc_observation["cooling_model_valid"] = (
@@ -2586,6 +2651,7 @@ class PumpSteerSensor(RestoreEntity):
                 else None
             ),
             "price_plan": self._price_plan,
+            "pulse_observation": self._pulse_diagnostics(now),
             "empc_observation": getattr(
                 self, "_empc_observation", {"status": "disabled"}
             ),
