@@ -27,6 +27,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.4] - 2026-12-12
+
+- Allow Spinnis expensive-period brake target to reach +20 °C while retaining existing ramp and comfort protection.
+
 ## [2.3.3] - 2026-12-12
 
 - Add official Nord Pool price service and persistent day-ahead cache for Spinnis.
