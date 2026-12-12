@@ -3,8 +3,6 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from homeassistant.helpers.storage import Store
-
 from .utils import safe_float
 
 
@@ -64,8 +62,13 @@ async def async_fetch_day(hass, entry_id, day, area):
 def valid_day(slots, now, day):
     """Require a complete, contiguous local day of 15-minute slots."""
     start = now.replace(
-        year=day.year, month=day.month, day=day.day,
-        hour=0, minute=0, second=0, microsecond=0,
+        year=day.year,
+        month=day.month,
+        day=day.day,
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0,
     )
     end = (start + timedelta(days=1)).astimezone(timezone.utc)
     cursor = start.astimezone(timezone.utc)
@@ -100,8 +103,10 @@ class NordPoolPrices:
 
     async def async_get(self, hass, now, area="SE3"):
         if not self.loaded:
-            self.store = Store(hass, 1, "pumpsteer.nordpool_prices")
             try:
+                from homeassistant.helpers.storage import Store
+
+                self.store = Store(hass, 1, "pumpsteer.nordpool_prices")
                 saved = await self.store.async_load() or {}
                 for key, slots in saved.items():
                     if isinstance(slots, list):
