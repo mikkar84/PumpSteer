@@ -123,3 +123,16 @@ def plan(
         "minimum_run_minutes": minimum_run_hours * 60 if on_off else None,
         "temperatures": [round(t, 3) for t in temps],
     }
+
+
+def predict_temperature(
+    indoor: float,
+    outdoor: float,
+    cooling_k: float,
+    heat_rate: float,
+    heat_fraction: float,
+    hours: float,
+) -> float:
+    """Predict temperature for a known, externally observed heat fraction."""
+    equilibrium = outdoor + heat_rate * heat_fraction / cooling_k
+    return equilibrium + (indoor - equilibrium) * math.exp(-cooling_k * hours)
