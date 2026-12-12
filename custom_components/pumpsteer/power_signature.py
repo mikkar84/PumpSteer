@@ -13,7 +13,11 @@ class PowerSignature:
     """Detect sustained matching edges without treating other loads as heat."""
 
     def __init__(self, step_w: float, tolerance_w: float = 250.0):
-        if not isfinite(step_w) or not isfinite(tolerance_w) or not 0 < tolerance_w < step_w:
+        if (
+            not isfinite(step_w)
+            or not isfinite(tolerance_w)
+            or not 0 < tolerance_w < step_w
+        ):
             raise ValueError("Invalid compressor signature")
         self.step_w = step_w
         self.tolerance_w = tolerance_w
@@ -90,7 +94,8 @@ class PowerSignature:
             "completed_runs": self.completed_runs,
             "mean_run_minutes": (
                 round(self.run_seconds / self.completed_runs / 60, 2)
-                if self.completed_runs else None
+                if self.completed_runs
+                else None
             ),
             "heating_mode": "unknown",
         }
