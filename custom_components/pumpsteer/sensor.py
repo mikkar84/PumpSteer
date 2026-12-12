@@ -1960,9 +1960,7 @@ class PumpSteerSensor(RestoreEntity):
             dt_seconds=preheat_dt_seconds,
         )
 
-        preheat_headroom = (
-                0.5 if thermos else self._preheat_headroom(aggressiveness)
-            )
+        preheat_headroom = 0.5 if thermos else self._preheat_headroom(aggressiveness)
         preheat_ceiling = target + preheat_headroom
         headroom_factor = self._preheat_headroom_factor(
             indoor,
