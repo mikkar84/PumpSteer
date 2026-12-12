@@ -1,6 +1,9 @@
 """Read official Home Assistant Nord Pool day-ahead prices."""
+
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+from homeassistant.helpers.storage import Store
 
 from .utils import safe_float
 
@@ -58,14 +61,54 @@ async def async_fetch_day(hass, entry_id, day, area):
     return normalize_slots(response, area)
 
 
+def valid_day(slots, now, day):
+    """Require a complete, contiguous local day of 15-minute slots."""
+    start = now.replace(
+        year=day.year, month=day.month, day=day.day,
+        hour=0, minute=0, second=0, microsecond=0,
+    )
+    end = (start + timedelta(days=1)).astimezone(timezone.utc)
+    cursor = start.astimezone(timezone.utc)
+    if not slots or now.utcoffset() is None:
+        return False
+    try:
+        for slot in slots:
+            a = datetime.fromisoformat(slot["start"])
+            b = datetime.fromisoformat(slot["end"])
+            if (
+                a.utcoffset() is None
+                or b.utcoffset() is None
+                or a != cursor
+                or b - a != timedelta(minutes=15)
+                or safe_float(slot["value"]) is None
+            ):
+                return False
+            cursor = b
+    except (TypeError, KeyError, ValueError):
+        return False
+    return cursor == end
+
+
 class NordPoolPrices:
     """Cache successful day-ahead responses; throttle unsuccessful requests."""
 
     def __init__(self):
         self.days = {}
         self.attempts = {}
+        self.store = None
+        self.loaded = False
 
     async def async_get(self, hass, now, area="SE3"):
+        if not self.loaded:
+            self.store = Store(hass, 1, "pumpsteer.nordpool_prices")
+            try:
+                saved = await self.store.async_load() or {}
+                for key, slots in saved.items():
+                    if isinstance(slots, list):
+                        self.days[key] = slots
+            except Exception:
+                pass
+            self.loaded = True
         entries = [
             entry
             for entry in hass.config_entries.async_entries("nordpool")
@@ -74,21 +117,33 @@ class NordPoolPrices:
         if len(entries) != 1:
             return [], []
         entry_id = entries[0].entry_id
+        changed = False
         dates = [now.date(), now.date() + timedelta(days=1)]
         for day in dates:
-            key = (entry_id, area, day)
+            key = f"{entry_id}:{area}:{day.isoformat()}"
             previous = self.attempts.get(key)
-            if key in self.days:
+            if valid_day(self.days.get(key, []), now, day):
                 continue
             if previous is not None and 0 <= (now - previous).total_seconds() < 900:
                 continue
             self.attempts[key] = now
             slots = await async_fetch_day(hass, entry_id, day, area)
-            if slots:
+            if valid_day(slots, now, day):
                 self.days[key] = slots
-        keys = [(entry_id, area, day) for day in dates]
+                changed = True
+        keys = [f"{entry_id}:{area}:{day.isoformat()}" for day in dates]
+        if changed and self.store is not None:
+            try:
+                await self.store.async_save(
+                    {key: value for key, value in self.days.items() if key in keys}
+                )
+            except Exception:
+                pass
         self.days = {key: value for key, value in self.days.items() if key in keys}
         self.attempts = {
             key: value for key, value in self.attempts.items() if key in keys
         }
-        return self.days.get(keys[0], []), self.days.get(keys[1], [])
+        return tuple(
+            self.days.get(key, []) if valid_day(self.days.get(key, []), now, day) else []
+            for key, day in zip(keys, dates)
+        )
