@@ -150,6 +150,8 @@ class PumpSteerSensor(RestoreEntity):
             f"{DOMAIN}_{config_entry.entry_id}_input_temperatures"
         )
         self._ohmigo_last_push = None
+        self._last_valid_outdoor = None
+        self._last_bootstrap_attempt = None
         self._temperature_reported_after: Optional[datetime] = None
         self._remove_start_listener = None
         self._temperature_unloaded = False
@@ -991,7 +993,7 @@ class PumpSteerSensor(RestoreEntity):
             }
 
     async def _recover_missing_outdoor(self, cfg, indoor, now) -> None:
-        """Bootstrap an armed Ohmigo using neutral current weather, not PI."""
+        """Bootstrap an armed Ohmigo with a bounded neutral output."""
         runtime = getattr(self.hass, "data", {}).get(DOMAIN, {}).get(
             self._config_entry.entry_id, {}
         )
@@ -1004,28 +1006,70 @@ class PumpSteerSensor(RestoreEntity):
             or indoor is None
         ):
             return
-        fallback = get_recovery_weather_temperature(self.hass, weather, now)
+        if self._last_bootstrap_attempt is not None:
+            elapsed = (now - self._last_bootstrap_attempt).total_seconds()
+            if 0 <= elapsed < 900:
+                self._attributes["recovery_status"] = "bootstrap_cooldown"
+                return
+        fallback = None
+        source = "cached_outdoor"
+        cached = self._last_valid_outdoor
+        if cached is not None and cached[0] == cfg.get("real_outdoor_entity"):
+            if 0 <= (now - cached[2]).total_seconds() <= 1800:
+                fallback = safe_float(cached[1], MIN_FAKE_TEMP, MAX_FAKE_TEMP)
         if fallback is None:
-            self._attributes["recovery_status"] = "weather_missing_or_stale"
-            return
+            source = "weather"
+            fallback = get_recovery_weather_temperature(self.hass, weather, now)
+        if fallback is None:
+            source = "zero"
+            fallback = 0.0
 
         def check():
-            return (
-                self._temperature_inputs_match(cfg, {"indoor_temp_entity": indoor})
-                and get_recovery_weather_temperature(self.hass, weather, dt_util.now())
-                == fallback
-            )
+            if not self._temperature_inputs_match(cfg, {"indoor_temp_entity": indoor}):
+                return False
+            if source == "weather":
+                return (
+                    get_recovery_weather_temperature(self.hass, weather, dt_util.now())
+                    == fallback
+                )
+            return True
 
-        self._attributes["recovery_status"] = "neutral_weather_bootstrap"
+        self._last_bootstrap_attempt = now
+        self._attributes["recovery_status"] = "neutral_bootstrap"
+        self._attributes["recovery_source"] = source
         self._attributes["recovery_outdoor_temperature"] = fallback
+        previous = self._ohmigo_last_push
         self._ohmigo_last_push = await async_push_ohmigo(
             self.hass,
             self._config_entry,
             fallback,
-            self._ohmigo_last_push,
+            previous,
             temperature_check=check,
             ohmigo_only=True,
         )
+        if self._ohmigo_last_push == previous or not guard.recovery_active():
+            return
+        # Do not let a temporary bootstrap become a permanent output.
+        # Only a new qualified sensor report after the start of this attempt
+        # is evidence that the physical outdoor input has recovered.
+        deadline = asyncio.get_running_loop().time() + 55
+        try:
+            while asyncio.get_running_loop().time() < deadline:
+                if self._cfg() != cfg or not guard.recovery_active():
+                    return
+                actual = get_temperature(self.hass, cfg.get("real_outdoor_entity"), now)
+                if safe_float(actual, -50.0, 50.0) is not None:
+                    self._ohmigo_last_push = None
+                    self._last_bootstrap_attempt = None
+                    self._attributes["recovery_status"] = "outdoor_restored"
+                    self._options_update_pending = True
+                    return
+                await asyncio.sleep(1)
+            self._attributes["recovery_status"] = "bootstrap_timeout"
+        finally:
+            if self._attributes.get("recovery_status") != "outdoor_restored":
+                if self._cfg() == cfg and guard.recovery_active():
+                    await guard.async_abort_bootstrap()
 
     def _reset_controller_state(self, now: datetime) -> None:
         """Clear PI memory and brake/preheat ramps (clean controller start)."""
@@ -1262,6 +1306,15 @@ class PumpSteerSensor(RestoreEntity):
         outdoor = get_temperature(
             self.hass, cfg.get("real_outdoor_entity"), self._temperature_cutoff()
         )
+        if outdoor is not None:
+            state = self.hass.states.get(cfg.get("real_outdoor_entity"))
+            stamp = getattr(state, "last_reported", None)
+            if isinstance(stamp, datetime):
+                self._last_valid_outdoor = (
+                    cfg.get("real_outdoor_entity"),
+                    outdoor,
+                    stamp,
+                )
         self._input_temperatures = {
             "indoor_temperature": indoor,
             "outdoor_temperature": outdoor,
