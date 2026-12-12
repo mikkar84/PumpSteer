@@ -246,6 +246,8 @@ def test_setup_registers_two_inputs_with_original_controller(request):
         pass  # Logging setup is outside the sensor platform contract.
 
     controller.hass.async_add_executor_job = executor_job
+    runtime = {}
+    controller.hass.data = {"pumpsteer": {controller._config_entry.entry_id: runtime}}
 
     def add_entities(entities, update_before_add=False):
         assert update_before_add is False
