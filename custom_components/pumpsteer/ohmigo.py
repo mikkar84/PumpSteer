@@ -150,10 +150,12 @@ async def async_push_ohmigo(
     last_push_time: Optional[datetime],
     *,
     temperature_check: Optional[Callable[[], bool]] = None,
+    ohmigo_only: bool = False,
 ) -> Optional[datetime]:
     """Push fake_temp to GOS and, when configured, to an Ohmigo number entity."""
-    # GOS is independent from Ohmigo and must run even if no Ohmigo entity is configured.
-    await _async_push_generic_output(hass, entry, fake_temp, temperature_check)
+    # Recovery is receiver-specific and must never write to another system.
+    if not ohmigo_only:
+        await _async_push_generic_output(hass, entry, fake_temp, temperature_check)
 
     cfg = {**entry.data, **entry.options}
     ohmigo_entity: str = cfg.get("ohmigo_entity", "")
