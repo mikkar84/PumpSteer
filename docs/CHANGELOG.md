@@ -27,6 +27,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.3] - 2026-12-12
+
+- Add official Nord Pool price service and persistent day-ahead cache for Spinnis.
+- Retain configured price entities as fallback and PI comfort control during price outages.
+
 ## [2.3.2] - 2026-12-12
 
 - Add guarded weather-based Ohmigo recovery and correct multi-sensor subscriptions.
