@@ -1,5 +1,6 @@
 """Regression tests for diagnostic Thermal Learning on the current main branch."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -256,8 +257,7 @@ def test_sensor_closes_session_when_braking_stops():
     assert sensor._thermal_learning_reason == "price_not_expensive"
 
 
-@pytest.mark.asyncio
-async def test_manual_reset_preserves_control_and_clears_learning(monkeypatch):
+def test_manual_reset_preserves_control_and_clears_learning(monkeypatch):
     sensor = _sensor()
     sensor._thermal_model.restore_k(0.0162)
     sensor._thermal_model.restore_diagnostics(sample_count=94)
@@ -273,7 +273,7 @@ async def test_manual_reset_preserves_control_and_clears_learning(monkeypatch):
     monkeypatch.setattr(
         sensor, "async_write_ha_state", lambda: writes.append(True), raising=False
     )
-    await sensor.async_reset_thermal_learning()
+    asyncio.run(sensor.async_reset_thermal_learning())
     assert sensor._pi is pi
     assert sensor._state == -4.5
     assert sensor._attributes["mode"] == "normal"
