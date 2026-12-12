@@ -994,9 +994,8 @@ class PumpSteerSensor(RestoreEntity):
 
     async def _recover_missing_outdoor(self, cfg, indoor, now) -> None:
         """Bootstrap an armed Ohmigo with a bounded neutral output."""
-        runtime = getattr(self.hass, "data", {}).get(DOMAIN, {}).get(
-            self._config_entry.entry_id, {}
-        )
+        domain_data = getattr(self.hass, "data", {}).get(DOMAIN, {})
+        runtime = domain_data.get(self._config_entry.entry_id, {})
         guard = runtime.get("relay_guard")
         weather = cfg.get("weather_entity")
         outdoor_entity = str(cfg.get("real_outdoor_entity", ""))
@@ -1030,10 +1029,10 @@ class PumpSteerSensor(RestoreEntity):
             if not self._temperature_inputs_match(cfg, {"indoor_temp_entity": indoor}):
                 return False
             if source == "weather":
-                return (
-                    get_recovery_weather_temperature(self.hass, weather, dt_util.now())
-                    == fallback
+                current = get_recovery_weather_temperature(
+                    self.hass, weather, dt_util.now()
                 )
+                return current == fallback
             return True
 
         self._last_bootstrap_attempt = now
@@ -1059,7 +1058,7 @@ class PumpSteerSensor(RestoreEntity):
             while asyncio.get_running_loop().time() < deadline:
                 if self._cfg() != cfg or not guard.recovery_active():
                     return
-                actual = get_temperature(self.hass, cfg.get("real_outdoor_entity"), now)
+                actual = get_temperature(self.hass, outdoor_entity, now)
                 if safe_float(actual, -50.0, 50.0) is not None:
                     self._ohmigo_last_push = None
                     self._last_bootstrap_attempt = None
