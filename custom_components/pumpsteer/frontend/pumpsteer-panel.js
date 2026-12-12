@@ -432,7 +432,16 @@ class PumpSteerPanel extends HTMLElement {
     const a = el.dataset.action;
     const hass = this._hass;
     try {
-      if (a === "aggr") {
+      if (a === "reset-ml") {
+        const sv = this._t === TEXT.sv;
+        if (!window.confirm(sv ? "Nollställa PumpSteers termiska inlärning? Historik och reglerinställningar behålls." : "Reset PumpSteer thermal learning? History and control settings are kept.")) return;
+        try {
+          await hass.callWS({ type: "pumpsteer/reset_thermal_learning", entry_id: this._entries[this._entryIndex].entry_id });
+          window.alert(sv ? "Termisk inlärning nollställd." : "Thermal learning reset.");
+        } catch (err) {
+          window.alert((sv ? "Återställningen misslyckades: " : "Reset failed: ") + (err.message || String(err)));
+        }
+      } else if (a === "aggr") {
         await hass.callService("number", "set_value", { entity_id: this._ids.aggressiveness, value: Number(el.dataset.value) });
       } else if (a === "step") {
         const key = el.dataset.key;
@@ -1239,6 +1248,7 @@ class PumpSteerPanel extends HTMLElement {
               <div class="stat-row"><span>${t.updated}</span><span>${updated}</span></div>
               <div class="stat-row"><span>Status</span><span>${esc(a.status || "–")}</span></div>
               <div class="stat-row"><span>${t.learning}</span><span>${this._fmt(a.thermal_confidence_percent, 0)} %</span></div>
+              ${this._hass.user?.is_admin ? `<button class="btn" data-action="reset-ml">${t === TEXT.sv ? "Återställ ML-inlärning" : "Reset ML learning"}</button>` : ""}
             </section>
           </aside>
         </div>
