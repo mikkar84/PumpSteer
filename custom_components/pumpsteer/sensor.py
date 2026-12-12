@@ -1378,12 +1378,56 @@ class PumpSteerSensor(RestoreEntity):
             return
 
         if not prices:
-            today_entity_id = cfg.get("electricity_price_entity") or "not configured"
-            tomorrow_entity_id = cfg.get("price_tomorrow_entity") or today_entity_id
-            await self._enter_safe_mode(
-                f"No price data from today='{today_entity_id}', "
-                f"tomorrow='{tomorrow_entity_id}'",
-                outdoor,
+            # Price loss must not disable comfort control in Spinnis.
+            # Preserve the upstream safe-mode contract for other installations.
+            if cfg.get("electricity_price_entity") != "sensor.elpris_today":
+                today_entity_id = cfg.get("electricity_price_entity")
+                tomorrow_entity_id = cfg.get("price_tomorrow_entity")
+                await self._enter_safe_mode(
+                    f"No price data from today='{today_entity_id}', "
+                    f"tomorrow='{tomorrow_entity_id}'",
+                    outdoor,
+                    now,
+                )
+                return
+            self._price_source = "unavailable"
+            self._last_outlook = None
+            self._update_thermal_learning(
+                active=False,
+                reason="price_unavailable",
+                now=now,
+                indoor=indoor,
+                outdoor=outdoor,
+            )
+            self._thermal_model.cancel_validation_session()
+            self._brake_ramp = 0.0
+            self._preheat_ramp = 0.0
+            self._brake_last_t = None
+            self._brake_last_expensive_t = None
+            self._was_braking_last_cycle = False
+            if outdoor >= summer_threshold:
+                self._pi.reset(now)
+                self._pi_precool_paused = False
+                self._last_pi_result = None
+                demand = 0.0
+                fake_temp = outdoor
+                mode = MODE_SUMMER
+            else:
+                demand = self._pi_output(target, indoor, outdoor, now, cfg)
+                fake_temp = max(MIN_FAKE_TEMP, min(MAX_FAKE_TEMP, outdoor - demand))
+                mode = MODE_HOLIDAY if holiday else MODE_PI
+            await self._set_state(
+                fake_temp,
+                mode,
+                {
+                    **self._base_attrs(
+                        indoor, target, outdoor, PRICE_NORMAL, aggressiveness, demand
+                    ),
+                    "note": "Price data unavailable; comfort control only",
+                    "price_optimization_available": False,
+                    "price_offset_c": 0.0,
+                    "brake_factor": 0.0,
+                },
                 now,
             )
             return
