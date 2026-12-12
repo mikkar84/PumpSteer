@@ -27,6 +27,15 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.2] - 2026-12-12
+
+- Add guarded weather-based Ohmigo recovery and correct multi-sensor subscriptions.
+- Synchronize release metadata.
+
+## [2.3.1] - 2026-12-12
+
+- Add multi-room temperature averaging and predictive comfort guard.
+
 ## [2.3.0] — Built-in sidebar panel
 
 ### Added
