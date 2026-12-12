@@ -999,14 +999,13 @@ class PumpSteerSensor(RestoreEntity):
         )
         guard = runtime.get("relay_guard")
         weather = cfg.get("weather_entity")
+        outdoor_entity = str(cfg.get("real_outdoor_entity", ""))
         if (
             guard is None
             or not guard.recovery_requested()
             or not cfg.get("ohmigo_entity")
             or indoor is None
-            or not str(cfg.get("real_outdoor_entity", "")).startswith(
-                "sensor.ohmonwifi"
-            )
+            or not outdoor_entity.startswith("sensor.ohmonwifi")
         ):
             return
         if self._last_bootstrap_attempt is not None:
