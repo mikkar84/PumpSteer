@@ -11,7 +11,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 2.3.6
+## [2.3.6]
 
 - Experimental economic MPC in observation mode: price and temperature forecast, fixed comfort band and normalized heat plan.
 - No MPC actuator commands; heating capacity is not calibrated.
