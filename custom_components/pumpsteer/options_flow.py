@@ -110,7 +110,9 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                         description={
                             "suggested_value": current_data.get("pulse_power_entity")
                         },
-                    ): selector({"entity": {"domain": "sensor", "device_class": "power"}}),
+                    ): selector(
+                        {"entity": {"domain": "sensor", "device_class": "power"}}
+                    ),
                     vol.Optional(
                         "compressor_step_w",
                         default=current_data.get("compressor_step_w", 0),
