@@ -2548,7 +2548,9 @@ class PumpSteerSensor(RestoreEntity):
                 else None
             ),
             "price_plan": self._price_plan,
-            "empc_observation": getattr(self, "_empc_observation", {"status": "disabled"}),
+            "empc_observation": getattr(
+                self, "_empc_observation", {"status": "disabled"}
+            ),
         }
 
         cfg = self._cfg()
