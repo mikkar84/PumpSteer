@@ -62,16 +62,13 @@ def plan(
     for s in steps:
         next_states = {}
         decay = math.exp(-cooling_k * s.hours)
+        fractions = (0.0, 1.0) if on_off else (0.0, 0.25, 0.5, 0.75, 1.0)
         for cost, temp, actions, temps, run in states.values():
-            for fraction in (
-                (0.0, 1.0) if on_off else (0.0, 0.25, 0.5, 0.75, 1.0)
-            ):
+            for fraction in fractions:
                 switched = bool(actions and actions[-1] != fraction)
                 if on_off and switched and run + 1e-8 < minimum_run_hours:
                     continue
-                new_run = min(
-                    minimum_run_hours, s.hours + (0.0 if switched else run)
-                )
+                new_run = min(minimum_run_hours, s.hours + (0.0 if switched else run))
                 equilibrium = s.outdoor + heat_rate * fraction / cooling_k
                 new = equilibrium + (temp - equilibrium) * decay
                 if not floor <= new <= ceiling:
