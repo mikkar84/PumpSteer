@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import StateType
 
+from .forecast_validation import ForecastValidation
 from .thermal_model import ThermalModel
 
 from .const import SAVINGS_KWH_OPTION
@@ -162,6 +163,8 @@ class PumpSteerSensor(RestoreEntity):
         self._pi = PIController()
         self._pi_precool_paused: bool = False
         self._thermal_model = ThermalModel()
+        self._forecast_validation = ForecastValidation()
+        self._forecast_anchor = None
         self._pulse_detector = None
         self._pulse_config = None
         self._pulse_unsub = None
@@ -555,6 +558,33 @@ class PumpSteerSensor(RestoreEntity):
         if detector.last_time is not None and now.timestamp() - detector.last_time > 30:
             detector.invalidate()
         return {"status": "observation", **detector.diagnostics()}
+
+    def _observe_forecast(self, now, indoor, outdoor, cfg) -> None:
+        """Calibrate only with an independent, continuous space-heating signal."""
+        entity = cfg.get("space_heating_entity")
+        state = self.hass.states.get(entity) if entity else None
+        if (
+            state is None
+            or state.state != "on"
+            or not self._thermal_model.is_valid
+        ):
+            self._forecast_anchor = None
+            return
+        anchor = self._forecast_anchor
+        if anchor is None:
+            self._forecast_anchor = (now, indoor, outdoor, self._thermal_model.k)
+            return
+        start, initial, outside, k = anchor
+        hours = (now - start).total_seconds() / 3600
+        if state.last_changed > start or abs(outdoor - outside) > 1:
+            self._forecast_anchor = None
+            return
+        if hours < 0.25:
+            return
+        self._forecast_anchor = (now, indoor, outdoor, self._thermal_model.k)
+        self._forecast_validation.observe(
+            initial, indoor, (outside + outdoor) / 2, k, hours, True
+        )
 
     def _cfg(self) -> Dict[str, Any]:
         return {**self._config_entry.data, **self._config_entry.options}
@@ -1318,6 +1348,8 @@ class PumpSteerSensor(RestoreEntity):
 
             raise HomeAssistantError("Control update in progress; retry reset.")
         self._thermal_model = ThermalModel()
+        self._forecast_validation = ForecastValidation()
+        self._forecast_anchor = None
         self._thermal_learning_active = False
         self._thermal_learning_reason = "manual_reset"
         self._attributes = {
@@ -1589,6 +1621,8 @@ class PumpSteerSensor(RestoreEntity):
             except Exception as _err:
                 _LOGGER.debug("ThermalOutlook computation failed: %s", _err)
 
+        self._observe_forecast(now, indoor, outdoor, cfg)
+
         # Observation only: this result is never read by the control state machine.
         if thermos:
             try:
@@ -1623,6 +1657,9 @@ class PumpSteerSensor(RestoreEntity):
                         self._thermal_model.k,
                         aggressiveness,
                         on_off=cfg.get("mpc_strategy", "on_off") != "modulating",
+                    )
+                    self._empc_observation["forecast_validation"] = (
+                        self._forecast_validation.diagnostics()
                     )
                     self._empc_observation["forecast_start"] = now.isoformat()
                     self._empc_observation["cooling_model_valid"] = (
