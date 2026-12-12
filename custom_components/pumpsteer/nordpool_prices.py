@@ -1,6 +1,6 @@
 """Read official Home Assistant Nord Pool day-ahead prices."""
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .utils import safe_float
 
@@ -56,3 +56,39 @@ async def async_fetch_day(hass, entry_id, day, area):
     except Exception:
         return []
     return normalize_slots(response, area)
+
+
+class NordPoolPrices:
+    """Cache successful day-ahead responses; throttle unsuccessful requests."""
+
+    def __init__(self):
+        self.days = {}
+        self.attempts = {}
+
+    async def async_get(self, hass, now, area="SE3"):
+        entries = [
+            entry
+            for entry in hass.config_entries.async_entries("nordpool")
+            if entry.state.value == "loaded"
+        ]
+        if len(entries) != 1:
+            return [], []
+        entry_id = entries[0].entry_id
+        dates = [now.date(), now.date() + timedelta(days=1)]
+        for day in dates:
+            key = (entry_id, area, day)
+            previous = self.attempts.get(key)
+            if key in self.days:
+                continue
+            if previous is not None and 0 <= (now - previous).total_seconds() < 900:
+                continue
+            self.attempts[key] = now
+            slots = await async_fetch_day(hass, entry_id, day, area)
+            if slots:
+                self.days[key] = slots
+        keys = [(entry_id, area, day) for day in dates]
+        self.days = {key: value for key, value in self.days.items() if key in keys}
+        self.attempts = {
+            key: value for key, value in self.attempts.items() if key in keys
+        }
+        return self.days.get(keys[0], []), self.days.get(keys[1], [])
