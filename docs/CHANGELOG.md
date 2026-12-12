@@ -27,6 +27,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.5] - 2026-12-12
+
+- Display the configured Spinnis thermos strategy in the sidebar and hide its unused brake-ramp control outside holiday mode.
+- Explain fixed comfort limits and direct heat pause without changing stored entity IDs or control behavior.
+
 ## [2.3.4] - 2026-12-12
 
 - Allow Spinnis expensive-period brake target to reach +20 °C while retaining existing ramp and comfort protection.

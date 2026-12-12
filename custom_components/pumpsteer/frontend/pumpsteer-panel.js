@@ -338,6 +338,11 @@ class PumpSteerPanel extends HTMLElement {
     return this._entries?.[this._entryIndex]?.entities || {};
   }
 
+  get _thermos() {
+    return this._entries?.[this._entryIndex]?.thermos === true
+      && this._state("holiday")?.state !== "on";
+  }
+
   _state(key) {
     const id = this._ids[key];
     return id ? this._hass.states[id] : undefined;
@@ -503,6 +508,9 @@ class PumpSteerPanel extends HTMLElement {
     const minTxt = min !== null ? `${Math.round(min)} min` : "";
     switch (mode) {
       case "braking":
+        if (this._thermos) return sv
+          ? `Dyr el. Värmepaus med +20 °C. PI återtar styrningen vid komfortgränsen (${this._fmt(a.comfort_floor_c)}°) eller tidigare om prognosen kräver det.`
+          : `Expensive power. Heat pause at +20 °C. PI resumes at the comfort floor (${this._fmt(a.comfort_floor_c)}°) or earlier if prediction requires it.`;
         return sv
           ? `Elpriset (${price}) ligger över dagens P80 (${this._fmt(a.p80, 2)}). PumpSteer höjer signalen till värmepumpen med ${off}° så att den drar ner. Bromsen släpper om inne går under ${this._fmt(a.comfort_floor_c)}°.`
           : `The price (${price}) is above today's P80 (${this._fmt(a.p80, 2)}). PumpSteer raises the signal to the heat pump by ${off}° so it backs off. The brake releases if indoor drops below ${this._fmt(a.comfort_floor_c)}°.`;
@@ -1073,6 +1081,21 @@ class PumpSteerPanel extends HTMLElement {
 
   _helpText(key, arg) {
     if (!this._helpOpen.has(key)) return "";
+    if (this._thermos) {
+      const sv = this._t === TEXT.sv;
+      const help = {
+        aggressiveness: sv
+          ? "0 = endast PI. 1–5 påverkar prisstyrningen; komfortbandet är alltid ±0,5 °C."
+          : "0 = PI only. 1–5 affect price control; the comfort band is always ±0.5 °C.",
+        preheat: sv
+          ? "Förvärmning vid prognostiserad kyla inför dyr el, högst 0,5 °C över börvärdet. Ingen förbromsning."
+          : "Preheat ahead of expensive power when cold is forecast, up to 0.5 °C above target. No pre-braking.",
+        target_temperature: sv
+          ? "PI-börvärde. Värmepaus avbryts vid börvärde −0,5 °C eller tidigare av prediktivt komfortskydd."
+          : "PI target. Heat pause releases at target −0.5 °C or earlier through predictive comfort protection."
+      };
+      if (help[key]) return `<div class="help-text">${esc(help[key])}</div>`;
+    }
     const fn = this._t.help[key];
     return fn ? `<div class="help-text">${esc(fn(arg))}</div>` : "";
   }
@@ -1116,7 +1139,7 @@ class PumpSteerPanel extends HTMLElement {
         <div class="set-block">
           <div class="row-head" style="margin-bottom:10px">
             <div class="lbl-line"><span class="lbl-main">${t.aggressiveness}</span>${this._helpBtn("aggressiveness")}</div>
-            <span class="small muted">${aggr !== null ? t.aggrNames[aggr] || "" : ""}</span>
+            <span class="small muted">${aggr !== null ? (this._thermos ? (aggr === 0 ? "PI" : (t === TEXT.sv ? "Prisstyrning aktiv" : "Price control active")) : t.aggrNames[aggr] || "") : ""}</span>
           </div>
           <div class="segs full">${aggrBtns}</div>
           ${this._helpText("aggressiveness", aggr ?? 0)}
@@ -1124,7 +1147,7 @@ class PumpSteerPanel extends HTMLElement {
         ${stepper("target_temperature", t.targetTemp, t.indoor, 1, "°")}
         ${sw("preheat", t.preheat, t.preheatSub)}
         ${sw("holiday", t.holiday, this._holidayPeriodText() || t.holidaySub)}
-        ${stepper("house_inertia", t.ramp, t.rampSub, 1)}
+        ${this._thermos ? `<div class="set-item"><b>${t === TEXT.sv ? "Termosstrategi" : "Thermos strategy"}</b><div class="small muted">${t === TEXT.sv ? "Värmepaus +20 °C · Komfort ±0,5 °C · Hysteres 0,2 °C · Ingen bromsramp" : "Heat pause +20 °C · Comfort ±0.5 °C · Hysteresis 0.2 °C · No brake ramp"}</div></div>` : stepper("house_inertia", t.ramp, t.rampSub, 1)}
         ${stepper("summer_threshold", t.summer, t.summerSub, 1, "°")}
       </section>`;
   }
