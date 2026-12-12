@@ -29,6 +29,7 @@ from .electricity_price import (
     filter_short_peaks,
 )
 from .holiday import async_update_holiday
+from .nordpool_prices import NordPoolPrices
 from .ohmigo import async_push_ohmigo
 from .pump_log import log_event, log_mode_change
 from .savings import (
@@ -188,6 +189,8 @@ class PumpSteerSensor(RestoreEntity):
         self._p80: float = 0.0
         self._current_price: Optional[float] = None
         self._current_price_unit: Optional[str] = None
+        self._nordpool_prices = NordPoolPrices()
+        self._price_source = None
         # Display/estimation only; never read by control decisions.
         self._price_reference: Optional[float] = None
         self._price_plan: List[Dict[str, Any]] = []
@@ -832,6 +835,7 @@ class PumpSteerSensor(RestoreEntity):
                 else None
             ),
             "current_price_unit": self._current_price_unit,
+            "price_source": self._price_source,
             "aggressiveness": aggressiveness,
             "p30": round(self._p30, 3),
             "p80": round(self._p80, 3),
@@ -2061,6 +2065,27 @@ class PumpSteerSensor(RestoreEntity):
                 fallback_tomorrow_attr, fallback_tomorrow_raw_attr
             )
 
+        self._price_source = "configured_entity"
+        # Only opt into the official integration for the known Spinnis
+        # price bridge; leave other installations' configured sources intact.
+        if today_entity_id == "sensor.elpris_today":
+            try:
+                np_today, np_tomorrow = await self._nordpool_prices.async_get(
+                    self.hass, now
+                )
+                np_today = self._sort_by_utc_start(np_today)
+                np_interval = detect_price_interval_minutes(np_today)
+                if self._parse_price_day(np_today) and self._price_day_matches_slots(
+                    np_today, now, np_interval
+                ):
+                    raw_today = np_today
+                    raw_tomorrow = np_tomorrow
+                    today_entity_id = "nordpool:SE3"
+                    tomorrow_entity_id = today_entity_id
+                    self._price_source = "nordpool"
+            except Exception:
+                _LOGGER.debug("Nord Pool source unavailable", exc_info=True)
+
         # Nord Pool sorts the repeated DST hour by local wall-clock time, which
         # interleaves +02:00 and +01:00 slots. Order by real (UTC) start so a
         # correct 25-hour day validates; gaps and duplicates are still rejected.
@@ -2234,7 +2259,11 @@ class PumpSteerSensor(RestoreEntity):
         if 0 <= current_slot < len(prices):
             self._current_price = prices[current_slot]
 
-        unit = get_attr(self.hass, today_entity_id, "unit_of_measurement")
+        unit = (
+            "SEK/kWh"
+            if self._price_source == "nordpool"
+            else get_attr(self.hass, today_entity_id, "unit_of_measurement")
+        )
         if isinstance(unit, str) and unit.strip():
             self._current_price_unit = unit.strip()
 
