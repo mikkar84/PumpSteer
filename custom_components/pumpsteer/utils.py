@@ -256,3 +256,35 @@ def get_price_window_for_hours(
     slots = max(1, math.ceil(hours * 60 / interval))
     start = min(current_slot, len(prices) - 1)
     return prices[start : min(len(prices), start + slots)]
+
+
+def get_recovery_weather_temperature(
+    hass: HomeAssistant, entity_id: str, now: datetime
+) -> Optional[float]:
+    """Read recent current weather, never a forecast or restored state."""
+    if not isinstance(entity_id, str) or not entity_id.startswith("weather."):
+        return None
+    state = hass.states.get(entity_id)
+    if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None
+    attrs = state.attributes
+    if attrs.get("restored"):
+        return None
+    stamp = getattr(state, "last_updated", None)
+    if not isinstance(stamp, datetime):
+        return None
+    try:
+        if not 0 <= (now - stamp).total_seconds() <= 3600:
+            return None
+    except TypeError:
+        return None
+    value = safe_float(attrs.get("temperature"))
+    if value is None:
+        return None
+    unit = attrs.get("temperature_unit")
+    if unit == "°F":
+        value = (value - 32) * 5 / 9
+    elif unit != "°C":
+        return None
+    # Stay inside the receiver's normal control range; never clamp a guess.
+    return safe_float(value, -20.0, 25.0)
