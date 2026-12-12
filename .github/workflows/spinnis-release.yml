@@ -1,0 +1,40 @@
+name: Spinnis automatic release
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/pumpsteer/manifest.json
+      - .github/workflows/spinnis-release.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: spinnis-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'mikkar84/PumpSteer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate release metadata and run regression tests
+        run: |
+          python scripts/check_version.py
+          python -m pip install pytest pytest-asyncio
+          python -m pytest -q
+      - name: Publish version for HACS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import json; print(json.load(open("custom_components/pumpsteer/manifest.json"))["version"])')
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists"
+            exit 0
+          fi
+          (cd custom_components && zip -qr ../pumpsteer.zip pumpsteer -x '*/__pycache__/*' '*.pyc')
+          gh release create "$tag" pumpsteer.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PumpSteer Spinnis $version" --notes "Validated Spinnis integration version $version."
