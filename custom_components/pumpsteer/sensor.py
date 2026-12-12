@@ -1670,6 +1670,13 @@ class PumpSteerSensor(RestoreEntity):
                 self._was_braking_last_cycle = True
                 pi_fake = max(MIN_FAKE_TEMP, min(MAX_FAKE_TEMP, outdoor - pi_demand))
                 brake_temp = self._brake_temp(outdoor, delta_c=brake_delta)
+                # Spinnis Thermia: full expensive-period braking must reach heat stop.
+                # Preserve ramp and comfort release; do not extend pre-brake or precool.
+                if (
+                    cfg.get("electricity_price_entity") == "sensor.elpris_today"
+                    and brake_requested
+                ):
+                    brake_temp = max(brake_temp, 20.0)
                 fake_temp = pi_fake + (brake_temp - pi_fake) * factor
                 mode = MODE_BRAKING
             else:
