@@ -138,7 +138,7 @@ class PumpSteerSensor(RestoreEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "control_temperature"
     # Display-only forecast list; keep it out of the recorder database.
-    _unrecorded_attributes = frozenset({"price_plan"})
+    _unrecorded_attributes = frozenset({"price_plan", "empc_observation"})
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry):
         self.hass = hass
@@ -1304,6 +1304,7 @@ class PumpSteerSensor(RestoreEntity):
         if self._preheat_last_t is None or preheat_dt_seconds > 0.0:
             self._preheat_last_t = now
         cfg = self._cfg()
+        self._empc_observation = {"status": "disabled"}
 
         indoor = get_temperature(
             self.hass, cfg.get("indoor_temp_entity"), self._temperature_cutoff()
@@ -1471,6 +1472,7 @@ class PumpSteerSensor(RestoreEntity):
         # Compute ThermalOutlook for preheat gating (block 5b).
         # Reuses the same weather entity already used by _forecast_temps.
         self._last_outlook = None
+        _outlook_points = []
         _cfg_weather = cfg.get("weather_entity")
         _cfg_price = cfg.get("electricity_price_entity")
         if _cfg_weather and _cfg_price:
@@ -1489,6 +1491,43 @@ class PumpSteerSensor(RestoreEntity):
                 )
             except Exception as _err:
                 _LOGGER.debug("ThermalOutlook computation failed: %s", _err)
+
+        # Observation only: this result is never read by the control state machine.
+        if thermos:
+            try:
+                from .empc import Step, plan
+
+                weather_by_hour = {
+                    point.timestamp: point.outdoor_temp
+                    for point in _outlook_points
+                    if point.outdoor_temp is not None
+                }
+                steps = []
+                for item in self._price_plan:
+                    start = datetime.fromisoformat(item["start"])
+                    hour = start.replace(minute=0, second=0, microsecond=0)
+                    end = start + timedelta(minutes=interval_minutes)
+                    duration = (end - max(start, now)).total_seconds() / 3600
+                    temperature = weather_by_hour.get(hour)
+                    if temperature is None and start <= now < end:
+                        temperature = outdoor
+                    if temperature is None or duration <= 0:
+                        break
+                    steps.append(Step(item["price"], temperature, duration))
+                if self._current_price_unit not in ("SEK/kWh", "SEK/kwh"):
+                    self._empc_observation = {"status": "unsupported_price_unit"}
+                elif sum(step.hours for step in steps) < 3:
+                    self._empc_observation = {"status": "insufficient_forecast"}
+                else:
+                    self._empc_observation = plan(
+                        indoor, target, steps, self._thermal_model.k, aggressiveness
+                    )
+                    self._empc_observation["cooling_model_valid"] = (
+                        self._thermal_model.is_valid
+                    )
+            except Exception:
+                self._empc_observation = {"status": "observation_error"}
+                _LOGGER.debug("MPC observation failed", exc_info=True)
 
         if not self._temperature_inputs_match(cfg, expected):
             await self._temperature_interrupted(cfg)
@@ -2509,6 +2548,9 @@ class PumpSteerSensor(RestoreEntity):
                 else None
             ),
             "price_plan": self._price_plan,
+            "empc_observation": getattr(
+                self, "_empc_observation", {"status": "disabled"}
+            ),
         }
 
         cfg = self._cfg()

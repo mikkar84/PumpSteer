@@ -1100,6 +1100,41 @@ class PumpSteerPanel extends HTMLElement {
     return fn ? `<div class="help-text">${esc(fn(arg))}</div>` : "";
   }
 
+  _mpcSection(a) {
+    if (!this._thermos) return "";
+    const sv = this._t === TEXT.sv;
+    const m = a.empc_observation || {};
+    const labels = {
+      disabled: sv ? "Av" : "Off",
+      observation: sv ? "Observation" : "Observation",
+      insufficient_forecast: sv ? "Otillräcklig prognos" : "Insufficient forecast",
+      outside_comfort_band: sv ? "Utanför komfortbandet" : "Outside comfort band",
+      no_feasible_plan: sv ? "Ingen genomförbar plan" : "No feasible plan",
+      no_terminal_recovery: sv ? "Otillräcklig återhämtning" : "Insufficient recovery",
+    };
+    const ts = Array.isArray(m.temperatures) ? m.temperatures : [];
+    const hs = Array.isArray(m.heat_fractions) ? m.heat_fractions : [];
+    const target = num(a.target_temperature);
+    const valid = m.status === "observation" && ts.length > 0 && ts.length === hs.length && ts.every(Number.isFinite) && hs.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && target !== null;
+    const line = valid ? ts.map((v, i) => ((i+1)*320/ts.length).toFixed(2) + "," + (50-(v-target)*80).toFixed(2)).join(" ") : "";
+    const bars = valid ? hs.map((v,i) => '<rect x="'+(i*320/hs.length).toFixed(2)+'" y="'+(130-v*22).toFixed(2)+'" width="'+(320/hs.length).toFixed(2)+'" height="'+(v*22).toFixed(2)+'" fill="var(--primary-color)" opacity=".65"/>').join("") : "";
+    return `<section class="card">
+      <h2>MPC · ${sv ? "Ekonomisk optimering" : "Economic optimization"}</h2>
+      <div class="stat-row"><span>Status</span><strong>${esc(labels[m.status] || m.status || "–")}</strong></div>
+      <p class="small muted">${sv ? "Endast observation – skickar inga styrsignaler. Uppvärmningskapaciteten är ännu inte kalibrerad." : "Observation only – no control commands. Heating capacity is not yet calibrated."}</p>
+      ${valid ? `<div class="stat-row"><span>${sv ? "Planeringshorisont" : "Horizon"}</span><span>${this._fmt(m.horizon_hours)} h</span></div>
+      <div class="stat-row"><span>${sv ? "Beräknad värmeandel nu" : "Planned heat fraction now"}</span><span>${this._fmt(m.first_heat_fraction*100,0)} %</span></div>
+      <div class="stat-row"><span>${sv ? "Temperaturprognos" : "Temperature forecast"}</span><span>${this._fmt(m.minimum_temperature)}–${this._fmt(m.maximum_temperature)} °C</span></div>
+      <svg viewBox="0 0 320 134" width="100%" role="img" aria-label="MPC temperature and relative heat forecast">
+        <rect x="0" y="10" width="320" height="80" fill="var(--primary-color)" opacity=".07"/>
+        <path d="M0 10 H320 M0 50 H320 M0 90 H320" stroke="currentColor" opacity=".25" stroke-dasharray="4 4"/>
+        <polyline points="${line}" stroke="var(--primary-color)" stroke-width="2" fill="none"/>
+        ${bars}
+      </svg><div class="small muted">${sv ? "Kurva: temperatur. Staplar: relativ värmetillförsel (inte kompressordrift)." : "Line: temperature. Bars: relative heat input (not compressor runtime)."}</div>` : ""}
+      <div class="stat-row"><span>${sv ? "Avsvalningsmodell" : "Cooling model"}</span><span>${m.cooling_model_valid ? (sv ? "Inlärd" : "Fitted") : (sv ? "Ej validerad" : "Unvalidated")}</span></div>
+    </section>`;
+  }
+
   _settings() {
     const t = this._t;
     const aggr = num(this._state("aggressiveness")?.state);
@@ -1229,6 +1264,7 @@ class PumpSteerPanel extends HTMLElement {
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5"></path><path d="M12 16h.01"></path></svg>
               <div><h2>${t.why}</h2><p>${this._explain(mode, a)}</p></div>
             </section>
+            ${this._mpcSection(a)}
             ${this._historySection()}
             ${this._savingsSection()}
           </main>
