@@ -145,8 +145,9 @@ class NordPoolPrices:
             except Exception:
                 pass
         self.days = {key: value for key, value in self.days.items() if key in keys}
-        self.attempts = {key: value for key, value in self.attempts.items() if key in keys}
-        return tuple(
-            self.days.get(key, []) if valid_day(self.days.get(key, []), now, day) else []
-            for key, day in zip(keys, dates)
-        )
+        self.attempts = {k: self.attempts[k] for k in keys if k in self.attempts}
+        result = []
+        for key, day in zip(keys, dates):
+            slots = self.days.get(key, [])
+            result.append(slots if valid_day(slots, now, day) else [])
+        return result[0], result[1]
