@@ -29,6 +29,7 @@ from .electricity_price import (
     filter_short_peaks,
 )
 from .holiday import async_update_holiday
+from .nordpool_prices import NordPoolPrices
 from .ohmigo import async_push_ohmigo
 from .pump_log import log_event, log_mode_change
 from .savings import (
@@ -188,6 +189,8 @@ class PumpSteerSensor(RestoreEntity):
         self._p80: float = 0.0
         self._current_price: Optional[float] = None
         self._current_price_unit: Optional[str] = None
+        self._nordpool_prices = NordPoolPrices()
+        self._price_source = None
         # Display/estimation only; never read by control decisions.
         self._price_reference: Optional[float] = None
         self._price_plan: List[Dict[str, Any]] = []
@@ -832,6 +835,7 @@ class PumpSteerSensor(RestoreEntity):
                 else None
             ),
             "current_price_unit": self._current_price_unit,
+            "price_source": self._price_source,
             "aggressiveness": aggressiveness,
             "p30": round(self._p30, 3),
             "p80": round(self._p80, 3),
@@ -1374,12 +1378,56 @@ class PumpSteerSensor(RestoreEntity):
             return
 
         if not prices:
-            today_entity_id = cfg.get("electricity_price_entity") or "not configured"
-            tomorrow_entity_id = cfg.get("price_tomorrow_entity") or today_entity_id
-            await self._enter_safe_mode(
-                f"No price data from today='{today_entity_id}', "
-                f"tomorrow='{tomorrow_entity_id}'",
-                outdoor,
+            # Price loss must not disable comfort control in Spinnis.
+            # Preserve the upstream safe-mode contract for other installations.
+            if cfg.get("electricity_price_entity") != "sensor.elpris_today":
+                today_entity_id = cfg.get("electricity_price_entity")
+                tomorrow_entity_id = cfg.get("price_tomorrow_entity")
+                await self._enter_safe_mode(
+                    f"No price data from today='{today_entity_id}', "
+                    f"tomorrow='{tomorrow_entity_id}'",
+                    outdoor,
+                    now,
+                )
+                return
+            self._price_source = "unavailable"
+            self._last_outlook = None
+            self._update_thermal_learning(
+                active=False,
+                reason="price_unavailable",
+                now=now,
+                indoor=indoor,
+                outdoor=outdoor,
+            )
+            self._thermal_model.cancel_validation_session()
+            self._brake_ramp = 0.0
+            self._preheat_ramp = 0.0
+            self._brake_last_t = None
+            self._brake_last_expensive_t = None
+            self._was_braking_last_cycle = False
+            if outdoor >= summer_threshold:
+                self._pi.reset(now)
+                self._pi_precool_paused = False
+                self._last_pi_result = None
+                demand = 0.0
+                fake_temp = outdoor
+                mode = MODE_SUMMER
+            else:
+                demand = self._pi_output(target, indoor, outdoor, now, cfg)
+                fake_temp = max(MIN_FAKE_TEMP, min(MAX_FAKE_TEMP, outdoor - demand))
+                mode = MODE_HOLIDAY if holiday else MODE_PI
+            await self._set_state(
+                fake_temp,
+                mode,
+                {
+                    **self._base_attrs(
+                        indoor, target, outdoor, PRICE_NORMAL, aggressiveness, demand
+                    ),
+                    "note": "Price data unavailable; comfort control only",
+                    "price_optimization_available": False,
+                    "price_offset_c": 0.0,
+                    "brake_factor": 0.0,
+                },
                 now,
             )
             return
@@ -2061,6 +2109,27 @@ class PumpSteerSensor(RestoreEntity):
                 fallback_tomorrow_attr, fallback_tomorrow_raw_attr
             )
 
+        self._price_source = "configured_entity"
+        # Only opt into the official integration for the known Spinnis
+        # price bridge; leave other installations' configured sources intact.
+        if today_entity_id == "sensor.elpris_today":
+            try:
+                np_today, np_tomorrow = await self._nordpool_prices.async_get(
+                    self.hass, now
+                )
+                np_today = self._sort_by_utc_start(np_today)
+                np_interval = detect_price_interval_minutes(np_today)
+                if self._parse_price_day(np_today) and self._price_day_matches_slots(
+                    np_today, now, np_interval
+                ):
+                    raw_today = np_today
+                    raw_tomorrow = np_tomorrow
+                    today_entity_id = "nordpool:SE3"
+                    tomorrow_entity_id = today_entity_id
+                    self._price_source = "nordpool"
+            except Exception:
+                _LOGGER.debug("Nord Pool source unavailable", exc_info=True)
+
         # Nord Pool sorts the repeated DST hour by local wall-clock time, which
         # interleaves +02:00 and +01:00 slots. Order by real (UTC) start so a
         # correct 25-hour day validates; gaps and duplicates are still rejected.
@@ -2234,7 +2303,11 @@ class PumpSteerSensor(RestoreEntity):
         if 0 <= current_slot < len(prices):
             self._current_price = prices[current_slot]
 
-        unit = get_attr(self.hass, today_entity_id, "unit_of_measurement")
+        unit = (
+            "SEK/kWh"
+            if self._price_source == "nordpool"
+            else get_attr(self.hass, today_entity_id, "unit_of_measurement")
+        )
         if isinstance(unit, str) and unit.strip():
             self._current_price_unit = unit.strip()
 
