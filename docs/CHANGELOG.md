@@ -11,6 +11,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.7]
+
+- Admin-only manual thermal learning reset with confirmation; preserves PI settings and clears the displayed MPC plan.
+- Prevent restoration of explicitly invalidated thermal coefficients.
+
 ## [2.3.6]
 
 - Experimental economic MPC in observation mode: price and temperature forecast, fixed comfort band and normalized heat plan.
