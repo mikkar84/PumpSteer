@@ -68,7 +68,8 @@ def plan(
                 switched = bool(actions and actions[-1] != fraction)
                 if on_off and switched and run + 1e-8 < minimum_run_hours:
                     continue
-                new_run = min(minimum_run_hours, s.hours + (0.0 if switched else run))
+                prior_run = 0.0 if switched else run
+                new_run = min(minimum_run_hours, s.hours + prior_run)
                 equilibrium = s.outdoor + heat_rate * fraction / cooling_k
                 new = equilibrium + (temp - equilibrium) * decay
                 if not floor <= new <= ceiling:
@@ -85,7 +86,11 @@ def plan(
                 )
                 if key not in next_states or score < next_states[key][0]:
                     next_states[key] = (
-                        score, new, actions + [fraction], temps + [new], new_run
+                        score,
+                        new,
+                        actions + [fraction],
+                        temps + [new],
+                        new_run,
                     )
         if not next_states:
             return {"status": "no_feasible_plan"}
