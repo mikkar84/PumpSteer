@@ -3,6 +3,7 @@
 The one-state RC model uses an assumed heat input rate until independently
 calibrated. Objective values are proxies, never SEK or measured savings.
 """
+
 from __future__ import annotations
 
 import math
@@ -51,8 +52,6 @@ def plan(
         return {"status": "outside_comfort_band"}
     # Fixed comfort limits; higher aggression lowers the comfort penalty.
     comfort_weight = (0, 4.0, 2.0, 1.0, 0.5, 0.25)[aggressiveness]
-    # Include illustrative marginal variable network/tax component to avoid
-    # treating negative spot prices as negative delivered energy costs.
     # No assumed tariff adder: the input price basis is explicitly spot/source.
     states = {round(indoor * 100): (0.0, indoor, [], [])}
     for s in steps:
@@ -65,7 +64,9 @@ def plan(
                 if not floor <= new <= ceiling:
                     continue
                 # Penalize temperature deviation and marginal energy proxy.
-                penalty = comfort_weight * ((temp - target) ** 2 + (new - target) ** 2) / 2
+                penalty = (
+                    comfort_weight * ((temp - target) ** 2 + (new - target) ** 2) / 2
+                )
                 score = cost + s.hours * (s.price * fraction + penalty)
                 key = round(new * 100)
                 if key not in next_states or score < next_states[key][0]:
