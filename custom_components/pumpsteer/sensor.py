@@ -388,7 +388,7 @@ class PumpSteerSensor(RestoreEntity):
         )
 
         saved_k = safe_float(self._attributes.get("thermal_k"))
-        if saved_k is not None:
+        if saved_k is not None and self._attributes.get("thermal_k_valid") is not False:
             self._thermal_model.restore_k(saved_k)
             self._thermal_model.restore_diagnostics(
                 sample_count=self._attributes.get("thermal_k_samples", 0),
@@ -1245,6 +1245,38 @@ class PumpSteerSensor(RestoreEntity):
         self._pi_precool_paused = False
         self._last_pi_result = result
         return -result.offset
+
+    async def async_reset_thermal_learning(self) -> None:
+        """Reset learned cooling parameters, not PI or physical output."""
+        if self._update_in_progress:
+            from homeassistant.exceptions import HomeAssistantError
+
+            raise HomeAssistantError("Control update in progress; retry reset.")
+        self._thermal_model = ThermalModel()
+        self._thermal_learning_active = False
+        self._thermal_learning_reason = "manual_reset"
+        self._attributes = {
+            key: value
+            for key, value in self._attributes.items()
+            if not key.startswith("thermal_")
+        }
+        self._attributes.update(
+            {
+                "thermal_k_valid": False,
+                "thermal_k_samples": 0,
+                "thermal_pending_samples": 0,
+                "thermal_confidence": 0.0,
+                "thermal_confidence_percent": 0.0,
+                "thermal_learning_sessions": 0,
+                "thermal_validated_sessions": 0,
+                "thermal_learning_active": False,
+                "thermal_learning_reason": "manual_reset",
+                "thermal_reset_at": dt_util.now().isoformat(),
+            }
+        )
+        self._empc_observation = {"status": "learning_reset"}
+        self._attributes["empc_observation"] = self._empc_observation
+        self.async_write_ha_state()
 
     async def async_update(self) -> None:
         """Update sensor state."""
@@ -2717,6 +2749,9 @@ async def async_setup_entry(
     from .savings_sensor import PumpSteerSavingsSensor
 
     sensor = PumpSteerSensor(hass, config_entry)
+    runtime = hass.data.get(DOMAIN, {}).get(config_entry.entry_id)
+    if isinstance(runtime, dict):
+        runtime["reset_thermal_learning"] = sensor.async_reset_thermal_learning
     outlook_sensor = ThermalOutlookSensor(hass, config_entry)
     async_add_entities(
         [
