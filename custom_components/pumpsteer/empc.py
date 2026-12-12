@@ -31,7 +31,7 @@ def plan(
     """Finite-horizon dynamic programming over temperature and heat fractions.
 
     Quantize only the state lookup, not the physical transition. Retain the
-    continuous predicted temperature. Three input levels model average heat
+    continuous predicted temperature. Input levels model hypothetical heat
     over a slot, not compressor commands. A terminal penalty discourages
     borrowing heat from beyond the forecast horizon.
     """
@@ -63,7 +63,9 @@ def plan(
         next_states = {}
         decay = math.exp(-cooling_k * s.hours)
         for cost, temp, actions, temps, run in states.values():
-            for fraction in ((0.0, 1.0) if on_off else (0.0, 0.25, 0.5, 0.75, 1.0)):
+            for fraction in (
+                (0.0, 1.0) if on_off else (0.0, 0.25, 0.5, 0.75, 1.0)
+            ):
                 switched = bool(actions and actions[-1] != fraction)
                 if on_off and switched and run + 1e-8 < minimum_run_hours:
                     continue
