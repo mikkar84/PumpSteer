@@ -70,6 +70,7 @@ from .utils import (
     compute_price_slot_index,
     detect_price_interval_minutes,
     get_attr,
+    get_recovery_weather_temperature,
     get_state,
     get_temperature,
     get_version,
@@ -989,6 +990,43 @@ class PumpSteerSensor(RestoreEntity):
                 "controller_state": controller_state,
             }
 
+    async def _recover_missing_outdoor(self, cfg, indoor, now) -> None:
+        """Bootstrap an armed Ohmigo using neutral current weather, not PI."""
+        runtime = getattr(self.hass, "data", {}).get(DOMAIN, {}).get(
+            self._config_entry.entry_id, {}
+        )
+        guard = runtime.get("relay_guard")
+        weather = cfg.get("weather_entity")
+        if (
+            guard is None
+            or not guard.recovery_requested()
+            or not cfg.get("ohmigo_entity")
+            or indoor is None
+        ):
+            return
+        fallback = get_recovery_weather_temperature(self.hass, weather, now)
+        if fallback is None:
+            self._attributes["recovery_status"] = "weather_missing_or_stale"
+            return
+
+        def check():
+            return (
+                self._temperature_inputs_match(cfg, {"indoor_temp_entity": indoor})
+                and get_recovery_weather_temperature(self.hass, weather, dt_util.now())
+                == fallback
+            )
+
+        self._attributes["recovery_status"] = "neutral_weather_bootstrap"
+        self._attributes["recovery_outdoor_temperature"] = fallback
+        self._ohmigo_last_push = await async_push_ohmigo(
+            self.hass,
+            self._config_entry,
+            fallback,
+            self._ohmigo_last_push,
+            temperature_check=check,
+            ohmigo_only=True,
+        )
+
     def _reset_controller_state(self, now: datetime) -> None:
         """Clear PI memory and brake/preheat ramps (clean controller start)."""
         self._pi.reset(now)
@@ -1258,6 +1296,8 @@ class PumpSteerSensor(RestoreEntity):
                 outdoor,
                 now,
             )
+            if outdoor is None:
+                await self._recover_missing_outdoor(cfg, indoor, now)
             return
 
         holiday = await async_update_holiday(
