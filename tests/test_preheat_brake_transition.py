@@ -189,3 +189,27 @@ def test_the_next_price_phase_starts_with_a_fresh_brake_ramp(monkeypatch):
     assert _cycle(sensor, monkeypatch, 180)["mode"] == "braking"
     assert sensor._brake_ramp == pytest.approx(2 / 15)
     assert sensor._was_braking_last_cycle is True
+
+
+def test_spinnis_thermos_pause_and_release(monkeypatch):
+    sensor, states = _sensor()
+    sensor._config_entry.options["electricity_price_entity"] = "sensor.elpris_today"
+    states["sensor.elpris_today"] = states["sensor.price"]
+    states["sensor.indoor"].state = "21.4"
+    states["sensor.outdoor"].state = "-5"
+    before = _cycle(sensor, monkeypatch, 45)
+    assert before["mode"] != "pre_braking"
+    assert before["brake_factor"] == 0.0
+    during = _cycle(sensor, monkeypatch, 60)
+    assert during["mode"] == "braking"
+    assert sensor.state == 20.0
+    assert during["brake_factor"] == 1.0
+    states["sensor.indoor"].state = "20.5"
+    released = _cycle(sensor, monkeypatch, 61)
+    assert released["brake_factor"] == 0.0
+    assert sensor.state < 20.0
+    states["sensor.indoor"].state = "20.6"
+    assert _cycle(sensor, monkeypatch, 62)["brake_factor"] == 0.0
+    states["sensor.indoor"].state = "21.1"
+    assert _cycle(sensor, monkeypatch, 63)["brake_factor"] == 1.0
+    assert _cycle(sensor, monkeypatch, 90)["brake_factor"] == 0.0

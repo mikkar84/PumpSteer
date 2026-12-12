@@ -1446,12 +1446,26 @@ class PumpSteerSensor(RestoreEntity):
         ramp_out = max(RAMP_MIN_MINUTES, ramp_in * RAMP_OUT_FACTOR)
 
         comfort_floor = self._comfort_floor(target, aggressiveness)
+        thermos = (
+            cfg.get("electricity_price_entity") == "sensor.elpris_today"
+            and not holiday
+            and aggressiveness > 0
+        )
+        if thermos:
+            comfort_floor = target - 0.5
         # The learned model may only release or prevent price braking.
         # Existing measured comfort protection remains authoritative.
         predictive_guard = self._thermal_model.predictive_brake_guard(
             indoor, outdoor, comfort_floor, ramp_out
         )
         comfort_floor_reached = indoor < comfort_floor or predictive_guard
+        if thermos:
+            # Re-enter pause only with useful thermal headroom.
+            comfort_floor_reached = comfort_floor_reached or indoor <= comfort_floor
+            if self._brake_ramp < 1.0:
+                comfort_floor_reached = (
+                    comfort_floor_reached or indoor < comfort_floor + 0.2
+                )
         forecast_temps = await self._forecast_temps()
 
         # Compute ThermalOutlook for preheat gating (block 5b).
@@ -1518,7 +1532,7 @@ class PumpSteerSensor(RestoreEntity):
             return
 
         # 2. Precool.
-        if self._should_precool(summer_threshold, forecast_temps):
+        if not thermos and self._should_precool(summer_threshold, forecast_temps):
             self._update_thermal_learning(
                 active=False,
                 reason="precool",
@@ -1629,6 +1643,8 @@ class PumpSteerSensor(RestoreEntity):
                 hold_minutes=brake_hold,
             )
 
+            if thermos:
+                factor = self._brake_ramp = float(brake_requested)
             if factor > 0.0:
                 pi_demand = self._pi_output(
                     target,
@@ -1670,6 +1686,8 @@ class PumpSteerSensor(RestoreEntity):
                 self._was_braking_last_cycle = True
                 pi_fake = max(MIN_FAKE_TEMP, min(MAX_FAKE_TEMP, outdoor - pi_demand))
                 brake_temp = self._brake_temp(outdoor, delta_c=brake_delta)
+                if thermos:
+                    brake_temp = 20.0
                 fake_temp = pi_fake + (brake_temp - pi_fake) * factor
                 mode = MODE_BRAKING
             else:
@@ -1762,7 +1780,8 @@ class PumpSteerSensor(RestoreEntity):
         # Bridge only a genuinely short price dip between brake periods.
         # The bridge is price-only and must never override the comfort floor.
         bridge_short_dip = (
-            upcoming
+            not thermos
+            and upcoming
             and self._was_braking_last_cycle
             and minutes_until_expensive is not None
             and minutes_until_expensive <= brake_hold
@@ -1773,7 +1792,8 @@ class PumpSteerSensor(RestoreEntity):
         if upcoming:
             # 5a. Pre-brake: engage ramp when expensive is within ramp_in window.
             if (
-                minutes_until_expensive is not None
+                not thermos
+                and minutes_until_expensive is not None
                 and minutes_until_expensive <= ramp_in
                 and not comfort_floor_reached
                 and not bridge_short_dip
@@ -1828,7 +1848,9 @@ class PumpSteerSensor(RestoreEntity):
                     hours=PRICE_LOOKAHEAD_HOURS,
                 )
             )
-            preheat_headroom = self._preheat_headroom(aggressiveness)
+            preheat_headroom = (
+                0.5 if thermos else self._preheat_headroom(aggressiveness)
+            )
             preheat_ceiling = target + preheat_headroom
             headroom_factor = self._preheat_headroom_factor(
                 indoor,
@@ -1921,6 +1943,11 @@ class PumpSteerSensor(RestoreEntity):
             )
         self._bridge_short_dip_active = bridge_short_dip
 
+        if thermos:
+            self._brake_ramp = 0.0
+            self._brake_last_t = None
+            self._brake_last_expensive_t = None
+
         # 6. Normal PI control.
         # A genuine short dip holds the current brake factor unchanged. Longer
         # gaps ramp out immediately so a distant expensive period cannot keep
@@ -1933,7 +1960,7 @@ class PumpSteerSensor(RestoreEntity):
             dt_seconds=preheat_dt_seconds,
         )
 
-        preheat_headroom = self._preheat_headroom(aggressiveness)
+        preheat_headroom = 0.5 if thermos else self._preheat_headroom(aggressiveness)
         preheat_ceiling = target + preheat_headroom
         headroom_factor = self._preheat_headroom_factor(
             indoor,
