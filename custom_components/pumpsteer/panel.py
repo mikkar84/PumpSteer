@@ -69,6 +69,27 @@ def _ws_entities(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     connection.send_result(msg["id"], result)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "pumpsteer/reset_thermal_learning",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_reset_thermal_learning(
+    hass: HomeAssistant, connection, msg: dict[str, Any]
+) -> None:
+    """Reset only the selected entry's learning data, with admin permission."""
+    runtime = hass.data.get(DOMAIN, {}).get(msg["entry_id"], {})
+    reset = runtime.get("reset_thermal_learning") if isinstance(runtime, dict) else None
+    if not callable(reset):
+        connection.send_error(msg["id"], "not_loaded", "Controller not loaded")
+        return
+    await reset()
+    connection.send_result(msg["id"], {"reset": True})
+
+
 def _file_mtime(path: Path) -> int:
     try:
         return int(path.stat().st_mtime)
@@ -105,6 +126,7 @@ async def async_sync_panel(
             state["static"] = True
         if not state["ws"]:
             websocket_api.async_register_command(hass, _ws_entities)
+            websocket_api.async_register_command(hass, _ws_reset_thermal_learning)
             state["ws"] = True
         js_file = Path(__file__).parent / "frontend" / "pumpsteer-panel.js"
         mtime = await hass.async_add_executor_job(_file_mtime, js_file)
