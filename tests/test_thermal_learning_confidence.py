@@ -254,3 +254,33 @@ def test_sensor_closes_session_when_braking_stops():
     assert sensor._thermal_model.learning_sessions == 1
     assert sensor._thermal_model.validated_sessions == 1
     assert sensor._thermal_learning_reason == "price_not_expensive"
+
+
+@pytest.mark.asyncio
+async def test_manual_reset_preserves_control_and_clears_learning(monkeypatch):
+    sensor = _sensor()
+    sensor._thermal_model.restore_k(0.0162)
+    sensor._thermal_model.restore_diagnostics(sample_count=94)
+    sensor._state = -4.5
+    sensor._attributes = {
+        "thermal_k": 0.0162,
+        "thermal_k_valid": True,
+        "mode": "normal",
+        "target_temperature": 22.5,
+    }
+    pi = sensor._pi
+    writes = []
+    monkeypatch.setattr(
+        sensor, "async_write_ha_state", lambda: writes.append(True), raising=False
+    )
+    await sensor.async_reset_thermal_learning()
+    assert sensor._pi is pi
+    assert sensor._state == -4.5
+    assert sensor._attributes["mode"] == "normal"
+    assert sensor._attributes["target_temperature"] == 22.5
+    assert not sensor._thermal_model.is_valid
+    assert sensor._thermal_model.sample_count == 0
+    assert "thermal_k" not in sensor._attributes
+    assert sensor._attributes["thermal_k_valid"] is False
+    assert sensor._attributes["empc_observation"]["status"] == "learning_reset"
+    assert writes == [True]
