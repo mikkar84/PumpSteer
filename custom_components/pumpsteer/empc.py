@@ -24,6 +24,9 @@ def plan(
     cooling_k: float,
     aggressiveness: int,
     heat_rate: float = 1.5,
+    *,
+    on_off: bool = False,
+    minimum_run_hours: float = 0.5,
 ) -> dict:
     """Finite-horizon dynamic programming over temperature and heat fractions.
 
@@ -39,6 +42,8 @@ def plan(
         or not all(math.isfinite(x) for x in (indoor, target, cooling_k, heat_rate))
         or not 0 < cooling_k <= 0.5
         or not 0 < heat_rate <= 5
+        or not math.isfinite(minimum_run_hours)
+        or not 0 <= minimum_run_hours <= 2
         or not 2 <= len(steps) <= 100
         or any(
             not all(math.isfinite(x) for x in (s.price, s.outdoor, s.hours))
@@ -53,12 +58,18 @@ def plan(
     # Fixed comfort limits; higher aggression lowers the comfort penalty.
     comfort_weight = (0, 4.0, 2.0, 1.0, 0.5, 0.25)[aggressiveness]
     # No assumed tariff adder: the input price basis is explicitly spot/source.
-    states = {round(indoor * 100): (0.0, indoor, [], [])}
+    states = {(round(indoor * 100), -1, 0): (0.0, indoor, [], [], 0.0)}
     for s in steps:
         next_states = {}
         decay = math.exp(-cooling_k * s.hours)
-        for cost, temp, actions, temps in states.values():
-            for fraction in (0.0, 0.25, 0.5, 0.75, 1.0):
+        for cost, temp, actions, temps, run in states.values():
+            for fraction in ((0.0, 1.0) if on_off else (0.0, 0.25, 0.5, 0.75, 1.0)):
+                switched = bool(actions and actions[-1] != fraction)
+                if on_off and switched and run + 1e-8 < minimum_run_hours:
+                    continue
+                new_run = min(
+                    minimum_run_hours, s.hours + (0.0 if switched else run)
+                )
                 equilibrium = s.outdoor + heat_rate * fraction / cooling_k
                 new = equilibrium + (temp - equilibrium) * decay
                 if not floor <= new <= ceiling:
@@ -68,9 +79,15 @@ def plan(
                     comfort_weight * ((temp - target) ** 2 + (new - target) ** 2) / 2
                 )
                 score = cost + s.hours * (s.price * fraction + penalty)
-                key = round(new * 100)
+                key = (
+                    round(new * 100),
+                    fraction if on_off else -1,
+                    round(new_run * 3600) if on_off else 0,
+                )
                 if key not in next_states or score < next_states[key][0]:
-                    next_states[key] = (score, new, actions + [fraction], temps + [new])
+                    next_states[key] = (
+                        score, new, actions + [fraction], temps + [new], new_run
+                    )
         if not next_states:
             return {"status": "no_feasible_plan"}
         states = next_states
@@ -79,7 +96,7 @@ def plan(
     feasible = [v for v in states.values() if v[1] >= terminal]
     if not feasible:
         return {"status": "no_terminal_recovery"}
-    score, _, actions, temps = min(
+    score, _, actions, temps, _ = min(
         feasible, key=lambda v: v[0] + 4 * (v[1] - target) ** 2
     )
     return {
@@ -93,5 +110,12 @@ def plan(
         "heat_rate_assumption": heat_rate,
         "cooling_k": cooling_k,
         "heat_fractions": actions,
+        "slot_hours": [s.hours for s in steps],
+        "prices": [s.price for s in steps],
+        "outdoor_temperatures": [s.outdoor for s in steps],
+        "initial_temperature": indoor,
+        "target_temperature": target,
+        "strategy": "on_off" if on_off else "modulating",
+        "minimum_run_minutes": minimum_run_hours * 60 if on_off else None,
         "temperatures": [round(t, 3) for t in temps],
     }
