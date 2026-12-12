@@ -98,11 +98,16 @@ class OhmigoRelayGuard:
             return not interrupted and check()
 
         cfg = {**self.entry.data, **self.entry.options}
-        sources = [
-            cfg[key]
-            for key in ("indoor_temp_entity", "real_outdoor_entity")
-            if cfg.get(key)
-        ]
+        sources = []
+        for key in ("indoor_temp_entity", "real_outdoor_entity"):
+            configured = cfg.get(key)
+            if isinstance(configured, str) and configured:
+                sources.append(configured)
+            elif isinstance(configured, (list, tuple)):
+                sources.extend(
+                    item for item in configured if isinstance(item, str) and item
+                )
+        sources = list(dict.fromkeys(sources))
         unsubscribe = (
             async_track_state_change_event(self.hass, sources, changed)
             if sources
@@ -121,6 +126,21 @@ class OhmigoRelayGuard:
             await self._recovery_task
         else:
             self._temperature_check = None
+
+    def recovery_requested(self) -> bool:
+        """Only an explicitly armed, configured receiver may bootstrap."""
+        cfg = {**self.entry.data, **self.entry.options}
+        interval = safe_float(
+            cfg.get("ohmigo_interval_minutes", OHMIGO_DEFAULT_INTERVAL_MINUTES)
+        )
+        return (
+            self._started
+            and self._guard_armed()
+            and self._ohmigo_push_enabled()
+            and self._relay_state() == "off"
+            and interval is not None
+            and 0 < interval < 15
+        )
 
     @property
     def status(self) -> str:
