@@ -95,6 +95,22 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                         ),
                     ): selector({"entity": {"domain": "sensor"}}),
                     vol.Optional(
+                        "mpc_strategy",
+                        default=current_data.get("mpc_strategy", "on_off"),
+                    ): selector(
+                        {"select": {"options": ["on_off", "modulating"], "mode": "dropdown"}}
+                    ),
+                    vol.Optional(
+                        "pulse_power_entity",
+                        description={"suggested_value": current_data.get("pulse_power_entity")},
+                    ): selector({"entity": {"domain": "sensor", "device_class": "power"}}),
+                    vol.Optional(
+                        "compressor_step_w",
+                        default=current_data.get("compressor_step_w", 0),
+                    ): selector(
+                        {"number": {"min": 0, "max": 10000, "step": 50, "unit_of_measurement": "W", "mode": "box"}}
+                    ),
+                    vol.Optional(
                         "notify_service",
                         default=current_data.get("notify_service", ""),
                     ): selector({"text": {}}),
@@ -253,6 +269,10 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
         cooldown = user_input.get(NOTIFICATION_COOLDOWN_OPTION, "0")
         if str(cooldown) not in {str(value) for value in NOTIFICATION_COOLDOWN_CHOICES}:
             errors[NOTIFICATION_COOLDOWN_OPTION] = "invalid_notification_setting"
+
+        power = user_input.get("pulse_power_entity")
+        if power and not self._entity_exists(power):
+            errors["pulse_power_entity"] = "entity_not_found"
 
         # weather_entity is optional — validate only if set
         weather = user_input.get("weather_entity")
