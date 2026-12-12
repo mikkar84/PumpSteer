@@ -142,6 +142,33 @@ class OhmigoRelayGuard:
             and 0 < interval < 15
         )
 
+    def recovery_active(self) -> bool:
+        """Check that the original receiver is still under automatic control."""
+        return (
+            self._started
+            and self._guard_armed()
+            and self._ohmigo_push_enabled()
+            and configured_relay_entity(self.entry) == self.relay_entity
+            and self._relay_state() == "on"
+        )
+
+    async def async_abort_bootstrap(self) -> None:
+        """Return to physical outdoor sensing after a failed bootstrap."""
+        if not self.recovery_active():
+            return
+        self._temperature_check = None
+        try:
+            await self.hass.services.async_call(
+                "switch",
+                "turn_off",
+                {"entity_id": self.relay_entity},
+                blocking=True,
+            )
+        except Exception:
+            _LOGGER.exception("Ohmigo bootstrap rollback failed")
+        self._set_status("bootstrap_timeout")
+        self._last_failure = dt_util.now().isoformat()
+
     @property
     def status(self) -> str:
         """Return the current relay-guard status."""
