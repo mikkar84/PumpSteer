@@ -215,7 +215,7 @@ async def async_push_ohmigo(
                 blocking=True,
             )
             if guard is not None and check is not None and check():
-                await guard.async_temperature_written(check)
+                await guard.async_temperature_written(check, now)
         if within_hysteresis:
             _LOGGER.debug(
                 "Ohmigo keepalive resend: %s → %.1f °C", ohmigo_entity, new_val

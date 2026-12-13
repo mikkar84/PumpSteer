@@ -561,3 +561,82 @@ def test_clock_backwards_then_reload_rejects_future_reports(rig, monkeypatch, re
         assert receiver.active
 
     asyncio.run(scenario())
+
+
+def test_periodic_guard_checks_do_not_interrupt_learning(rig):
+    sensor, states, clock, manager, receiver = rig
+    original = sensor.hass.services.async_call
+
+    async def dispatch(domain, service, data, blocking=False):
+        await original(domain, service, data, blocking)
+        if domain == "number":
+            states[data["entity_id"]] = SimpleNamespace(
+                state=str(data["value"]), attributes={}, last_reported=clock[0]
+            )
+
+    sensor.hass.services.async_call = dispatch
+
+    async def scenario():
+        for minute in range(16):
+            if minute:
+                clock[0] += timedelta(minutes=1)
+            if minute % 5 == 1:
+                assert (
+                    await manager.async_check("periodic")
+                    == "awaiting_temperature_output"
+                )
+            await update(sensor, manager)
+            report = sensor._attributes["heat_history"]
+            assert report["active"] == 1, (minute, report)
+        assert report["count"] == 1
+        assert [c[0] for c in receiver.calls] == ["number", "switch"] * 4
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "loss", ["relay", "push", "guard", "removed", "failure", "interval", "unload"]
+)
+def test_idle_learning_confirmation_cannot_survive_loss(rig, loss):
+    sensor, states, clock, manager, receiver = rig
+
+    async def scenario():
+        assert not manager.learning_confirmed(None)
+        await update(sensor, manager)
+        sent = sensor._ohmigo_last_push
+        assert manager.learning_confirmed(sent)
+        assert not manager.learning_confirmed(sent - timedelta(minutes=5))
+        await manager.async_check("periodic")
+        assert manager.learning_confirmed(sent)
+        if loss == "unload":
+            await manager.async_stop()
+        elif loss == "interval":
+            sensor._config_entry.options["ohmigo_interval_minutes"] = 15
+            await manager.async_check("periodic")
+            sensor._config_entry.options["ohmigo_interval_minutes"] = 5
+        elif loss == "failure":
+            receiver.connected = False
+            clock[0] += timedelta(minutes=5)
+            await update(sensor, manager)
+            assert sensor._ohmigo_last_push == sent
+        elif loss == "guard":
+            states["switch.guard"].state = "off"
+            manager.async_guard_state_changed()
+            await manager._recovery_task
+            states["switch.guard"].state = "on"
+        else:
+            key = "switch.push" if loss == "push" else "switch.relay"
+            states[key].state = "off"
+            manager._on_watched_state_change(
+                SimpleNamespace(
+                    data={"new_state": None if loss == "removed" else states[key]}
+                )
+            )
+            if manager._recovery_task:
+                await manager._recovery_task
+            states[key].state = "on"
+        await manager.async_check("periodic")
+        assert not manager.learning_confirmed(sent)
+        assert len([c for c in receiver.calls if c[0] == "switch"]) == 1
+
+    asyncio.run(scenario())
