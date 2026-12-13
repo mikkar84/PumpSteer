@@ -511,3 +511,18 @@ The panel counts starts and completed runs in a rolling 24-hour window. Mean dur
 The optional minimum spread defaults to zero. For SEK/kWh only, a nonzero threshold suppresses new price actions when the difference between the highest and lowest known prices in the next six hours (including the current slot) is smaller. An incomplete horizon uses available slots only. For example, 0.15 means 15 öre/kWh. Existing release ramps and comfort protections still apply. The price chart keeps the original classifications.
 
 During normal PI operation without price offsets, the panel compares the first planned MPC temperature with the indoor measurement at the end of the price slot. At least 10 minutes must remain, with consecutive updates no more than 3 minutes apart and the final reading within 90 seconds after the boundary. The last 120 completed comparisons are held in memory. The error indicates divergence from actual PI operation. It cannot establish how much energy MPC would save.
+
+### Room response in Spinnis 2.6
+
+The read-only heat_history attribute starts empty. A healthy armed relay, recent
+successful Ohmigo dispatch and matching reported number are required for
+training. This is software feedback, not physical acknowledgement or proof of
+compressor operation. Training uses stable 15–24 minute intervals. A gap over
+15 minutes cancels pending comparisons. The comfort band is target ±0.5 °C,
+using the last observed room value between samples. Missing time is excluded.
+
+At least 96 accepted intervals and 12 in the current regime are needed to
+extrapolate the learned rate. The reference forecast holds room temperature
+constant. Errors use identical observations for both forecasts. A change in
+weather or operation can affect the outcome. Neither forecast drives MPC.
+Reset thermal learning clears response history and pending forecasts too.

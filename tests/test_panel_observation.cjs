@@ -36,3 +36,9 @@ assert.match(stats,/Under prisgränsen/);
 assert.match(stats,/PI-drift/);
 assert.match(stats,/Väntar på aktuella/);
 assert.doesNotMatch(stats,/NaN|undefined/);
+
+panel._hass = {language:"sv",config:{time_zone:"UTC"}};
+const view = panel._diagnostics({heat_history:{mode:0,count:0,room:21,target:21,minutes:60,inside:30,now1:0,actual1:21,pred1:21,price:"<script>"}});
+assert.match(view,/Komfortzon/);
+assert.match(view,/0 träningspunkter/);
+assert.doesNotMatch(view,/NaN|Infinity|<script>|Träningsprogress/);

@@ -26,6 +26,7 @@ from .electricity_price import (
     classify_price_list,
     filter_short_peaks,
 )
+from .heat_history import HeatHistory
 from .forecast_validation import ForecastValidation, PlanComparison
 from .holiday import async_update_holiday
 from .nordpool_prices import NordPoolPrices
@@ -164,6 +165,8 @@ class PumpSteerSensor(RestoreEntity):
         self._pi_precool_paused: bool = False
         self._thermal_model = ThermalModel()
         self._forecast_validation = ForecastValidation()
+        self._history_ml = HeatHistory()
+        self._response_output = None
         self._comparison = PlanComparison()
         self._forecast_anchor = None
         self._forecast_sources = None
@@ -287,6 +290,12 @@ class PumpSteerSensor(RestoreEntity):
         """Persist brake ramp state across restarts."""
         from homeassistant.helpers.restore_state import ExtraStoredData
 
+        history = self._history_ml.snapshot(
+            (
+                *(self._forecast_sources or self._source_key(self._cfg())),
+                self._response_output,
+            )
+        )
         calibration = self._forecast_validation.snapshot(self._forecast_sources or ())
 
         class _BrakeData(ExtraStoredData):
@@ -307,6 +316,7 @@ class PumpSteerSensor(RestoreEntity):
             def as_dict(self):
                 return {
                     "heating_calibration": calibration,
+                    "response_history": history,
                     _RESTORE_WAS_BRAKING: self.was_braking,
                     _RESTORE_BRAKE_RAMP: self.brake_ramp,
                     _RESTORE_BRAKE_LAST_T: (
@@ -363,6 +373,12 @@ class PumpSteerSensor(RestoreEntity):
         if extra is not None:
             data = extra.as_dict()
             self._forecast_sources = self._source_key(self._cfg())
+            self._response_output = self._cfg().get("ohmigo_entity")
+            self._history_ml.restore(
+                data.get("response_history"),
+                (*self._forecast_sources, self._cfg().get("ohmigo_entity")),
+                dt_util.now().timestamp(),
+            )
             self._forecast_validation.restore(
                 data.get("heating_calibration"), self._forecast_sources
             )
@@ -594,6 +610,7 @@ class PumpSteerSensor(RestoreEntity):
             self._forecast_validation = ForecastValidation()
             self._forecast_anchor = None
             self._forecast_sources = sources
+            self._history_ml = HeatHistory(self._history_ml.reset)
             self._comparison = PlanComparison()
         state = (
             self.hass.states.get(entity)
@@ -1092,6 +1109,7 @@ class PumpSteerSensor(RestoreEntity):
         self._thermal_learning_active = False
         self._forecast_anchor = None
         self._comparison.pending = None
+        self._history_ml.interrupt()
         self._thermal_learning_reason = "safe_mode"
         if not self._safe_mode_warned:
             _LOGGER.warning(
@@ -1400,6 +1418,7 @@ class PumpSteerSensor(RestoreEntity):
         self._comparison = PlanComparison()
         self._forecast_anchor = None
         self._thermal_learning_active = False
+        self._history_ml = HeatHistory(dt_util.now().isoformat())
         self._thermal_learning_reason = "manual_reset"
         self._attributes = {
             key: value
@@ -1417,7 +1436,8 @@ class PumpSteerSensor(RestoreEntity):
                 "thermal_validated_sessions": 0,
                 "thermal_learning_active": False,
                 "thermal_learning_reason": "manual_reset",
-                "thermal_reset_at": dt_util.now().isoformat(),
+                "thermal_reset_at": self._history_ml.reset,
+                "heat_history": {"count": 0, "active": 0},
             }
         )
         self._attributes["mpc_pi_comparison"] = self._comparison.diagnostics()
@@ -1453,6 +1473,7 @@ class PumpSteerSensor(RestoreEntity):
                     self._thermal_learning_active = False
                     self._forecast_anchor = None
                     self._comparison.pending = None
+                    self._history_ml.interrupt()
                     self._thermal_learning_reason = "update_error"
                     _LOGGER.exception("PumpSteer update failed: %s", err)
                     self._last_pi_result = None
@@ -2815,6 +2836,60 @@ class PumpSteerSensor(RestoreEntity):
                 )
             },
         )
+
+        try:
+            if self._attributes.get("status") != "ok":
+                self._history_ml.interrupt()
+                return
+            if self._response_output != cfg.get("ohmigo_entity"):
+                self._history_ml = HeatHistory(self._history_ml.reset)
+                self._response_output = cfg.get("ohmigo_entity")
+            control = None
+            guard = (
+                getattr(self.hass, "data", {})
+                .get(DOMAIN, {})
+                .get(self._config_entry.entry_id, {})
+                .get("relay_guard")
+            )
+            if (
+                guard
+                and guard.recovery_active()
+                and guard.status == "healthy"
+                and cfg.get("ohmigo_entity")
+                and self._ohmigo_last_push
+                and 0
+                <= dt_util.now().timestamp() - self._ohmigo_last_push.timestamp()
+                < 900
+            ):
+                state = self.hass.states.get(cfg["ohmigo_entity"])
+                if (
+                    state
+                    and not state.attributes.get("restored")
+                    and 0
+                    <= (dt_util.now().timestamp() - state.last_reported.timestamp())
+                    < 900
+                ):
+                    try:
+                        value = float(state.state)
+                        if abs(value - round(fake_temp * 2) / 2) <= 0.11:
+                            control = value
+                    except ValueError:
+                        pass
+            report = self._history_ml.update(
+                now.timestamp(),
+                extra.get("indoor_temperature"),
+                extra.get("target_temperature"),
+                extra.get("outdoor_temperature"),
+                control,
+                mode,
+            )
+            if report and str(extra.get("current_price_unit")).lower() == "sek/kwh":
+                report["price"] = extra.get("current_price")
+            self._attributes["heat_history"] = report
+            self._attributes["thermal_reset_at"] = self._history_ml.reset
+        except Exception:
+            self._history_ml.interrupt()
+            _LOGGER.debug("Room response observation unavailable", exc_info=True)
 
 
 class PumpSteerInputTemperatureSensor(SensorEntity):
