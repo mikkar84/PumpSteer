@@ -32,6 +32,7 @@ class PumpSteerSavingsSensor(SensorEntity, RestoreEntity):
         self.hass = hass
         self._entry_id = entry_id
         self._estimator = SavingsEstimator()
+        self._power_limit_w = None
         self._last_kwh_per_c_hour: float | None = None
         self._attr_unique_id = f"{entry_id}_estimated_savings"
         self._attr_device_info = device_info
@@ -55,6 +56,7 @@ class PumpSteerSavingsSensor(SensorEntity, RestoreEntity):
             "reduced_kwh": round(self._estimator.reduced_kwh, 3),
             "added_kwh": round(self._estimator.added_kwh, 3),
             "kwh_per_c_hour": self._last_kwh_per_c_hour,
+            "power_limit_w": self._power_limit_w,
             "method": "shifted_kwh_x_price_minus_daily_mean",
             "beta": True,
         }
@@ -81,6 +83,7 @@ class PumpSteerSavingsSensor(SensorEntity, RestoreEntity):
     @callback
     def _handle_sample(self, sample: SavingsSample) -> None:
         try:
+            self._power_limit_w = sample.power_limit_w
             self._last_kwh_per_c_hour = sample.kwh_per_c_hour
             self._estimator.update(sample)
         except Exception as err:  # never let diagnostics disturb anything

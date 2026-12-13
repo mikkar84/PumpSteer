@@ -491,10 +491,23 @@ Controls what happens when forecast data is unavailable:
 The default `False` is safer: it avoids unnecessary preheating if the weather entity
 is misconfigured or temporarily unavailable.
 
-## Spinnis 2.4.0 observations
+## Spinnis 2.5.0 observations
 
 Select **on_off** for a fixed-output compressor or **modulating** for a variable-output simulation in integration options. The Thermos MPC chart requires active price control, hourly weather and at least three hours of continuous SEK/kWh prices. Heat bars are simulated fractions. Neither strategy controls the pump.
 
-For on/off calibration, select a binary sensor that stays on only during full-power space heating. Exclude domestic hot water, defrost and auxiliary heat. Leave it empty if no reliable signal exists. A fitted cooling model and ten uninterrupted 15–60 minute samples with outdoor changes of at most 1 °C are required. Until then, and for modulation, the model assumes 1.5 °C/h. Validation compares subsequent full-heat predictions with measurements before learning from them. MAE measures absolute error and positive bias means the room was warmer than predicted. These metrics cover observed heating intervals only. The last 120 samples and errors are held in memory and cleared on restart, ML reset or source/strategy change.
+For on/off calibration, select a binary sensor that stays on only during full-power space heating. Exclude domestic hot water, defrost and auxiliary heat. Leave it empty if no reliable signal exists. A fitted cooling model and ten uninterrupted 15–60 minute samples with outdoor changes of at most 1 °C are required. Until then, and for modulation, the model assumes 1.5 °C/h. Validation compares subsequent full-heat predictions with measurements before learning from them. MAE measures absolute error and positive bias means the room was warmer than predicted. These metrics cover observed heating intervals only. The last 120 samples and errors are restored through Home Assistant only when the heating, indoor and outdoor sources and strategy match. ML reset clears calibration. Incomplete intervals never span a restart.
 
 For optional Pulse estimates, select a W or kW power sensor and enter the measured compressor power step above 250 W. Matching changes must persist for 15 seconds. Gaps over 30 seconds invalidate an open run. Other loads may resemble compressor starts. Only matched runs contribute to mean runtime. Pulse is independent of calibration and control.
+
+
+### Pulse discovery and daily estimates
+
+Select the total power sensor and set the step to **0 W** to look for repeated loads. A candidate needs a rise and corresponding fall lasting 3 minutes to 4 hours. The last 32 matched pairs from the past 24 hours are considered. At least three and 75% of the pairs must cluster within 10% of the median, capped at 250 W. Check the proposed value against known compressor starts. Other appliances may produce the same pattern. Enter the verified electrical step manually to enable estimates.
+
+The panel counts starts and completed runs in a rolling 24-hour window. Mean duration includes full runs ending in that window. Runtime clips runs at the window boundary and includes a current run until the latest sample. Interrupted, unmatched runs are excluded. Energy equals estimated runtime times configured power. Coverage reports how much of the day was sampled without long gaps. A high percentage does not verify compressor identity. Pulse history restarts on reload or sensor/step change. The configured step also caps the estimated shifted power for future savings samples. Previously accumulated totals are unchanged.
+
+### Price spread and forecast comparison
+
+The optional minimum spread defaults to zero. For SEK/kWh only, a nonzero threshold suppresses new price actions when the difference between the highest and lowest known prices in the next six hours (including the current slot) is smaller. An incomplete horizon uses available slots only. For example, 0.15 means 15 öre/kWh. Existing release ramps and comfort protections still apply. The price chart keeps the original classifications.
+
+During normal PI operation without price offsets, the panel compares the first planned MPC temperature with the indoor measurement at the end of the price slot. At least 10 minutes must remain, with consecutive updates no more than 3 minutes apart and the final reading within 90 seconds after the boundary. The last 120 completed comparisons are held in memory. The error indicates divergence from actual PI operation. It cannot establish how much energy MPC would save.

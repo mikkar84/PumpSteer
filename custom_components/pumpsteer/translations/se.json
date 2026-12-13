@@ -46,7 +46,8 @@
           "mpc_strategy": "MPC-modell (endast observation)",
           "space_heating_entity": "Rumsvärme vid full effekt, aldrig varmvatten (valfri)",
           "pulse_power_entity": "Pulse – total effekt i W eller kW (valfri)",
-          "compressor_step_w": "Uppmätt effektsteg för kompressorn"
+          "compressor_step_w": "Kompressorns effektsteg i W (0 söker efter förslag)",
+          "minimum_spread_sek": "Minsta prisskillnad inom 6 timmar (0 = av, endast SEK/kWh)"
         },
         "data_description": {
           "pid_kp": "Hur kraftigt PumpSteer reagerar på aktuell temperaturdifferens. Typiskt intervall: 2,0 till 5,0.",
@@ -75,7 +76,7 @@
       "entity_unavailable": "Entiteten är otillgänglig",
       "invalid_notification_setting": "Ogiltig notisinställning",
       "invalid_strategy": "Ogiltig MPC-modell",
-      "invalid_step": "Ange ett uppmätt steg över 250 W, högst 10 000 W."
+      "invalid_step": "Ange 0 för förslag eller ett steg över 250 W, högst 10 000 W."
     }
   },
   "entity": {
