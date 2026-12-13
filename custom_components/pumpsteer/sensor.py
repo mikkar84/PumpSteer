@@ -56,6 +56,7 @@ from .settings import (
     PID_KI,
     PID_KP,
     PID_OUTPUT_CLAMP,
+    PUMPSTEER_VERSION,
     PRECOOL_LOOKAHEAD,
     PRECOOL_MARGIN,
     PREHEAT_BOOST_C,
@@ -120,6 +121,47 @@ _BRAKE_RAMP_MAX_DT_SECONDS: float = 60.0
 # Allow ordinary scheduling gaps and 30–120 s polling, while preventing a
 # long outage from being counted as continuous preheating in one update.
 _PREHEAT_RAMP_MAX_DT_SECONDS: float = 300.0
+
+
+def _control_echo(hass, output, outdoor, value, stamp, now):
+    """Use a newer, matching G2 control sensor for passive learning only."""
+    if (
+        not isinstance(outdoor, str)
+        or not outdoor.startswith("sensor.ohmonwifig2_")
+        or not outdoor.endswith("_outdoor_temperature")
+        or not output.startswith("number.")
+        or value is None
+        or stamp is None
+        or not 900 <= now - stamp
+    ):
+        return stamp
+    from homeassistant.helpers import entity_registry as er
+
+    echo = outdoor.removesuffix("_outdoor_temperature") + "_temperature"
+    registry = er.async_get(hass)
+    actuator = registry.async_get(output)
+    if not actuator or not actuator.device_id:
+        return stamp
+    for entity in (outdoor, echo):
+        entry = registry.async_get(entity)
+        if not entry or entry.device_id != actuator.device_id:
+            return stamp
+    state = hass.states.get(echo)
+    if (
+        not state
+        or state.attributes.get("restored")
+        or state.attributes.get("unit_of_measurement") != "°C"
+        or not state.last_reported
+    ):
+        return stamp
+    reported = state.last_reported.timestamp()
+    if not 0 <= now - reported < 900:
+        return stamp
+    actual = safe_float(state.state)
+    if actual is None or not abs(actual - value) <= 0.051:
+        # A conflicting live readback rules out using the older held value.
+        return None
+    return reported
 
 
 def _receiver_report(hass, output, outdoor):
@@ -2894,6 +2936,15 @@ class PumpSteerSensor(RestoreEntity):
                     pass
             sent = self._ohmigo_last_push
             check_time = dt_util.now().timestamp()
+            if healthy:
+                reported = _control_echo(
+                    self.hass,
+                    entity,
+                    cfg.get("real_outdoor_entity"),
+                    value,
+                    reported,
+                    check_time,
+                )
             device_report = None
             if (
                 reported is not None
@@ -2928,6 +2979,8 @@ class PumpSteerSensor(RestoreEntity):
             )
             if report and str(extra.get("current_price_unit")).lower() == "sek/kwh":
                 report["price"] = extra.get("current_price")
+
+            report["version"] = PUMPSTEER_VERSION
             self._attributes["heat_history"] = report
             self._attributes["thermal_reset_at"] = self._history_ml.reset
         except Exception:

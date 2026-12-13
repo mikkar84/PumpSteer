@@ -157,3 +157,75 @@ def test_receiver_report_requires_same_device_and_live_state(monkeypatch):
     state.attributes.clear()
     state.state = "unavailable"
     assert read() is None
+
+
+def test_control_echo_is_independent_current_and_device_bound(monkeypatch):
+    from types import SimpleNamespace as NS
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.pumpsteer.sensor import _control_echo
+
+    actuator = "number.receiver"
+    outdoor = "sensor.ohmonwifig2_123_outdoor_temperature"
+    echo = "sensor.ohmonwifig2_123_temperature"
+    entries = {key: NS(device_id="g2") for key in (actuator, outdoor, echo)}
+    monkeypatch.setattr(er, "async_get", lambda hass: NS(async_get=entries.get))
+    state = NS(
+        attributes={"unit_of_measurement": "°C"},
+        state="20",
+        last_reported=NS(timestamp=lambda: 4900),
+    )
+    hass = NS(states=NS(get={echo: state}.get))
+
+    def read(stamp=100):
+        return _control_echo(hass, actuator, outdoor, 20, stamp, 5000)
+
+    assert read() == 4900
+    assert read(4950) == 4950
+    for key in entries:
+        entries[key].device_id = "other"
+        assert read() == 100
+        entries[key].device_id = "g2"
+    state.attributes["restored"] = True
+    assert read() == 100
+    state.attributes.pop("restored")
+    state.attributes["unit_of_measurement"] = "°F"
+    assert read() == 100
+    state.attributes["unit_of_measurement"] = "°C"
+    state.state = "18"
+    assert read() is None
+    state.state = "20"
+    for when in (4100, 5001):
+        state.last_reported = NS(timestamp=lambda when=when: when)
+        assert read() == 100
+
+
+def test_fresh_companion_reports_support_a_full_interval(monkeypatch):
+    from types import SimpleNamespace as NS
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.pumpsteer.sensor import _control_echo
+
+    monkeypatch.setattr(
+        er, "async_get", lambda hass: NS(async_get=lambda key: NS(device_id="g2"))
+    )
+    model = HeatHistory()
+    sent = None
+    for t in range(5000, 5901, 60):
+        before = sent
+        if (t - 5000) % 300 == 0:
+            sent = t
+        state = NS(
+            attributes={"unit_of_measurement": "°C"},
+            state="20",
+            last_reported=NS(timestamp=lambda t=t: t - (t - 5000) % 600),
+        )
+        stamp = _control_echo(
+            NS(states=NS(get=lambda key, state=state: state)),
+            "number.receiver",
+            "sensor.ohmonwifig2_123_outdoor_temperature",
+            20,
+            0,
+            t,
+        )
+        val, reason = model.feedback(before, sent, 20, t, 300, True, 20, stamp)
+        report = model.update(t, 23.6, 23, -4, val, "braking", reason)
+    assert report["count"] == report["pauses"] == 1

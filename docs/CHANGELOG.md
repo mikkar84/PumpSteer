@@ -11,6 +11,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.3]
+
+- For passive room learning, accept a newer matching Ohmonwifi G2 temperature report when the number entity is stale. Require a common Home Assistant device, Celsius and a report younger than 15 minutes. A conflicting fresh temperature blocks held-value learning. No changes to PI, guard logic, Ohmigo dispatch or MPC observation.
+
 ## [2.6.2]
 
 - Resume passive learning after an interrupted hold when two successful identical writes match the unchanged readback and the same device reports a new outdoor temperature. Keep the one-hour readback limit. PI, price braking, Ohmigo writes, relay protection and observation-only MPC are unchanged.
