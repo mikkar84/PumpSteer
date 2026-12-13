@@ -31,12 +31,12 @@ class HeatHistory:
         self.count = self.pauses = 0
         self.samples = []
         self.scores = []
-        self.command = None
+        self.command = self.candidate = None
         self.anchor = self.last = None
         self.pending = {}
 
     def interrupt(self):
-        self.command = None
+        self.command = self.candidate = None
         self.anchor = self.last = None
         self.pending.clear()
 
@@ -118,7 +118,18 @@ class HeatHistory:
             self.count += 1
             self.pauses += int(pause)
 
-    def feedback(self, before, sent, proposed, now, interval, healthy, value, reported):
+    def feedback(
+        self,
+        before,
+        sent,
+        proposed,
+        now,
+        interval,
+        healthy,
+        value,
+        reported,
+        device_report=None,
+    ):
         """Check feedback against the last dispatched command, never a queued PI value."""
         if not healthy:
             self.command = None
@@ -136,6 +147,25 @@ class HeatHistory:
                 and self.command[0] == before
                 and 0 < sent - before < 900
             )
+            # A restart or missing echo may have cleared the held flag.
+            # Require two matching dispatches and an independent report from
+            # this receiver since the first one. Never renew the echo's age.
+            if (
+                not held
+                and self.command == (before, expected, False)
+                and before is not None
+                and 0 < sent - before < 900
+                and valid(device_report)
+                and before < device_report <= now
+                and now - device_report < 900
+                and valid(value)
+                and abs(value - expected) <= 0.11
+                and valid(reported)
+                and 900 <= now - reported < 3600
+                and self.candidate == (before, expected, reported)
+            ):
+                held = True
+            self.candidate = None
             self.command = (sent, expected, held)
         elif now - sent >= interval:
             self.command = None
@@ -148,8 +178,17 @@ class HeatHistory:
             or reported is None
             or not 0 <= now - reported < (3600 if held else 900)
         ):
+            match = (
+                valid(value)
+                and abs(value - expected) <= 0.11
+                and valid(reported)
+                and 900 <= now - reported < 3600
+            )
+            if before != sent or not match:
+                self.candidate = (sent, expected, reported) if match else None
             self.command = (sent, expected, False)
             return None, "stale"
+        self.candidate = None
         if abs(value - expected) > 0.11:
             self.command = (sent, expected, False)
             return (

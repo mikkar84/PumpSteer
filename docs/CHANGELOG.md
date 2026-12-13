@@ -11,6 +11,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.2]
+
+- Resume passive learning after an interrupted hold when two successful identical writes match the unchanged readback and the same device reports a new outdoor temperature. Keep the one-hour readback limit. PI, price braking, Ohmigo writes, relay protection and observation-only MPC are unchanged.
+
 ## [2.6.1]
 
 - Compare room learning feedback with the last successful Ohmigo dispatch. Report feedback status and elapsed training time. Control outputs, safety checks and MPC observation remain unchanged.

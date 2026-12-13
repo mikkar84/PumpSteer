@@ -101,3 +101,59 @@ def test_delayed_echo_cannot_train_until_confirmed():
     assert model.update(900, 21, 21, 0, val, "normal", reason)["count"] == 0
     val, reason = model.feedback(900, 900, 3, 960, 300, True, 2, 950)
     assert model.update(960, 21, 21, 0, val, "normal", reason)["count"] == 1
+
+
+def test_recover_held_after_restart_only_with_receiver_evidence():
+    model = HeatHistory()
+    sent = None
+    for t in range(1200, 3600, 60):
+        before = sent
+        if t % 300 == 0:
+            sent = t
+        value, reason = model.feedback(before, sent, 20, t, 300, True, 20, 0, 1450)
+        report = model.update(t, 23.7, 23, -4, value, "braking", reason)
+        if t < 1500:
+            assert report["active"] == 0
+    assert report["count"] == 2 and report["pauses"] == 2
+    assert model.feedback(sent, 3600, 20, 3600, 300, True, 20, 0, 3599) == (
+        None,
+        "stale",
+    )
+
+
+def test_no_requalification_on_missing_or_invalid_evidence():
+    for stamp in (None, 1199, 1200, 1501):
+        m = HeatHistory()
+        m.feedback(None, 1200, 20, 1200, 300, True, 20, 0)
+        assert m.feedback(1200, 1500, 20, 1500, 300, True, 20, 0, stamp) == (
+            None,
+            "stale",
+        )
+    for healthy, value in ((False, 20), (True, 19), (True, None)):
+        m = HeatHistory()
+        m.feedback(None, 1200, 20, 1200, 300, True, 20, 0)
+        m.feedback(1200, 1200, 20, 1260, 300, healthy, value, 0)
+        assert m.feedback(1200, 1500, 20, 1500, 300, True, 20, 0, 1450)[0] is None
+
+
+def test_receiver_report_requires_same_device_and_live_state(monkeypatch):
+    from types import SimpleNamespace as NS
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.pumpsteer.sensor import _receiver_report
+
+    entries = {"number.out": NS(device_id="a"), "sensor.probe": NS(device_id="b")}
+    monkeypatch.setattr(er, "async_get", lambda hass: NS(async_get=entries.get))
+    state = NS(attributes={}, state="-4", last_reported=NS(timestamp=lambda: 1450))
+    hass = NS(states=NS(get=lambda key: state))
+
+    def read():
+        return _receiver_report(hass, "number.out", "sensor.probe")
+
+    assert read() is None
+    entries["sensor.probe"].device_id = "a"
+    assert read() == 1450
+    state.attributes["restored"] = True
+    assert read() is None
+    state.attributes.clear()
+    state.state = "unavailable"
+    assert read() is None
