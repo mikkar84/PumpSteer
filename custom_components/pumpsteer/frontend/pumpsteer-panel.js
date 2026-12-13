@@ -248,6 +248,59 @@ const num = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
+function heatView(data, sv = true) {
+  const tr = (a,b) => sv ? a : b;
+  const n = key => Number.isFinite(data?.[key]) ? data[key] : null;
+  const fmt = (v, d=2) => v == null ? "—" : v.toLocaleString(sv?"sv-SE":"en-GB",{maximumFractionDigits:d});
+  const temp = v => fmt(v)+" °C";
+  const room=n("room"), target=n("target"), count=n("count");
+  if (room===null || target===null || count===null) return '<p>'+tr("Väntar på aktuella mätningar från PumpSteer.","Waiting for current PumpSteer readings.")+'</p>';
+  const labels = sv ? [
+    "Normal drift · PI reglerar mot börvärdet",
+    "Förvärmning · bygger upp värme inför dyrare timmar",
+    "Prisbroms · minskar värmen under dyra timmar",
+    "Bromsen hålls kvar för att undvika täta växlingar",
+    "Förbereder prisbroms",
+    "Förkylning inför billigare timmar",
+    "Semesterläge · anpassat börvärde",
+    "Sommarläge · värmeregleringen vilar"
+  ] : ["Normal PI control","Preheating before higher prices","Price braking","Holding the brake","Preparing to brake","Precooling","Holiday target","Summer mode"];
+  const scale=Math.max(1.5,Math.abs(room-target)*1.2);
+  const pos=x=>50+50*x/scale;
+  const bar=(label,value,total,color,suffix)=>`<div style="margin:10px 0">${label} · <strong>${suffix}</strong>
+    <div style="background:#87949a30;border-radius:6px;overflow:hidden;height:9px"><div style="height:100%;width:${Math.max(0,Math.min(100,100*value/total))}%;background:${color}"></div></div></div>`;
+  const duration=m=>Math.floor(Math.round(m)/60)+" h "+Math.round(m)%60+" min";
+  let html=`<h3>${labels[n("mode")]||tr("Värme","Heating")}</h3>
+    <p>${tr("Inne","Room")} <b>${temp(room)}</b> · ${tr("Mål","Target")} ${temp(target)} ${n("price")===null?"":" · "+fmt(n("price"))+" SEK/kWh"}</p>
+    <div style="position:relative;background:#899bad33;border-radius:8px;height:16px;margin:14px 0">
+      <div style="position:absolute;background:#299d7e66;left:${pos(-.5)}%;width:${50/scale}%;height:100%"></div>
+      <div style="position:absolute;left:${pos(room-target)}%;background:currentColor;top:-4px;width:3px;height:24px"></div>
+    </div>
+    ${tr("Komfortzon","Comfort band")} ${fmt(target-.5)}–${temp(target+.5)} · ${tr("MPC observerar","MPC observes only")}
+    <h3>${tr("Hur bra stämmer prognosen?","Forecast accuracy")}</h3>
+    <p>${fmt(count)} ${tr("träningspunkter, varav","training samples, including")} ${fmt(n("pauses"))} ${tr("med värmepaus","during pauses")}.
+    ${n("active")===1?tr("Samlar mätningar.","Collecting readings."):tr("Pausad. Väntar på verifierat styrvärde och värmedrift.","Paused until heating and control feedback are verified.")}</p>
+    <p>${tr("Prognosen antar fortsatt temperaturtrend. Minst 96 punkter totalt och 12 i aktuell driftform krävs. Lägre medelfel är bättre.","Assumes the current trend continues. Requires 96 samples and 12 in the current regime. Lower mean absolute error is better.")}</p>`;
+  for(const h of [1,3,6]){
+    const a=n("now"+h), b=n("prev"+h), c=n("base"+h), limit=Math.max(.1,a,b,c);
+    const pred=n("pred"+h), actual=n("actual"+h);
+    html+=`<details style="padding:12px 0;border-top:1px solid #87949a55" ${h===1?"open":""}>
+    <summary style="cursor:pointer"><b>${h} h</b> · ${tr("Medelfel","Mean error")} ${temp(a)} · ${fmt(n("nown"+h))} ${tr("utfall","results")}</summary>
+    <p>${tr("Nästa kontroll","Next check")} · ${temp(n("next"+h))}</p>
+    ${pred===null||actual===null?tr("Väntar på första jämförelsen.","Awaiting first comparison."):
+      tr("Senast förutspått","Last forecast")+" "+temp(pred)+" · "+tr("Uppmätt","Measured")+" "+temp(actual)+" · "+tr("Fel","Error")+" "+temp(Math.abs(pred-actual))}
+    ${a===null?"":bar(tr("Senaste 7 dagarna","Last 7 days"),a,limit,"#239e80",temp(a))}
+    ${b===null?'<p>'+tr("Saknar föregående veckas utfall.","No previous week results.")+'</p>':bar(tr("Föregående 7 dagar","Previous 7 days")+" ("+fmt(n("prevn"+h))+")",b,limit,"#8192ac",temp(b))}
+    ${c===null?"":bar(tr("Oförändrad rumstemperatur, samma utfall","Unchanged temperature, same observations"),c,limit,"#c69339",temp(c))}
+    ${a===null||b===null?"":tr("Medelfelet har ","Mean error has ")+(a===b?tr("inte ändrats","stayed the same"):(a<b?tr("minskat med ","decreased by "):tr("ökat med ","increased by "))+temp(Math.abs(a-b)))}</details>`;
+  }
+  const m=n("minutes"), inside=n("inside");
+  return html+"<h3>"+tr("Komfort senaste dygnet","Comfort over 24 hours")+"</h3>"+(m>0&&inside!==null?
+    bar(tr("Inom zonen","In range"),inside,m,"#239e80",duration(inside)+" / "+duration(m))+
+    tr("Utanför","Outside")+" "+duration(m-inside)+" · "+tr("Lägst","Minimum")+" "+temp(n("low")):
+    tr("Väntar på sammanhängande mätningar.","Waiting for continuous readings."));
+}
+
 class PumpSteerPanel extends HTMLElement {
   constructor() {
     super();
@@ -1118,6 +1171,7 @@ class PumpSteerPanel extends HTMLElement {
     const state = p.estimated_compressor_on;
     const c = a.mpc_pi_comparison || {};
     return `<section class="card">
+      ${heatView(a.heat_history,this._t === TEXT.sv)}
       <h2>${tr("ML-diagnostik","ML diagnostics")}</h2>
       ${Number.isFinite(a.price_spread_sek) ? row(tr("Prisskillnad, upp till 6 h","Price spread, up to 6 h"), this._fmt(a.price_spread_sek,3)+" SEK/kWh") : ""}
       ${a.spread_blocked ? `<p>${tr("Under prisgränsen. Nya prisåtgärder pausas.","Below threshold. New price actions paused.")}</p>` : ""}

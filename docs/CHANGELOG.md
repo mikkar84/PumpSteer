@@ -11,6 +11,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.0]
+
+- Added passive room response learning, paired 1/3/6-hour forecast errors and measured comfort coverage. The admin reset clears response history too. PI, relay protection and observation-only MPC are unchanged.
+
 ## [2.5.0]
 
 - Added optional Pulse step discovery and rolling 24-hour coverage, starts, runtime and energy estimates.
