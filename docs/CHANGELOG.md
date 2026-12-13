@@ -11,6 +11,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.4]
+
+- Keep passive room learning continuous across routine relay checks between verified writes. Only the matching successful write qualifies, with live guard, push, relay and existing feedback checks. No extra commands, changes to PI, or changes to observation-only MPC.
+
 ## [2.6.3]
 
 - For passive room learning, accept a newer matching Ohmonwifi G2 temperature report when the number entity is stale. Require a common Home Assistant device, Celsius and a report younger than 15 minutes. A conflicting fresh temperature blocks held-value learning. No changes to PI, guard logic, Ohmigo dispatch or MPC observation.

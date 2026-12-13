@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import contextmanager, suppress
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Callable
 
 import homeassistant.util.dt as dt_util
@@ -72,6 +72,9 @@ class OhmigoRelayGuard:
         self.relay_entity = relay_entity
 
         self._status = _STATUS_DISARMED
+        # Read-only evidence for HeatHistory. Never used to authorize a write.
+        self._learning_write: datetime | None = None
+        self._pending_write: datetime | None = None
         self._attempts = 0
         self._last_recovery: str | None = None
         self._last_failure: str | None = None
@@ -87,6 +90,7 @@ class OhmigoRelayGuard:
     @contextmanager
     def temperature_write(self, check: Callable[[], bool]):
         """Latch source changes from before number dispatch through ACTIVE."""
+        self._learning_write = None
         interrupted = False
 
         @callback
@@ -118,14 +122,35 @@ class OhmigoRelayGuard:
         finally:
             unsubscribe()
 
-    async def async_temperature_written(self, check: Callable[[], bool]) -> None:
+    async def async_temperature_written(
+        self, check: Callable[[], bool], sent: datetime
+    ) -> None:
         """Allow ACTIVE only after the corresponding temperature was dispatched."""
+        self._pending_write = sent
         self._temperature_check = check
-        self._schedule_check("temperature_write")
-        if self._recovery_task is not None:
-            await self._recovery_task
-        else:
-            self._temperature_check = None
+        try:
+            self._schedule_check("temperature_write")
+            if self._recovery_task is not None:
+                await self._recovery_task
+            else:
+                self._temperature_check = None
+        finally:
+            self._pending_write = None
+
+    def learning_confirmed(self, sent: datetime | None) -> bool:
+        """A routine idle check consumes no evidence and confers no new grant."""
+        cfg = {**self.entry.data, **self.entry.options}
+        interval = safe_float(
+            cfg.get("ohmigo_interval_minutes", OHMIGO_DEFAULT_INTERVAL_MINUTES)
+        )
+        return (
+            interval is not None
+            and 0 < interval < 15
+            and sent is not None
+            and sent == self._learning_write
+            and self._status in (_STATUS_HEALTHY, _STATUS_TEMPERATURE)
+            and self.recovery_active()
+        )
 
     def recovery_requested(self) -> bool:
         """Only an explicitly armed, configured receiver may bootstrap."""
@@ -239,6 +264,7 @@ class OhmigoRelayGuard:
 
     async def async_stop(self) -> None:
         """Stop monitoring and cancel any in-flight recovery."""
+        self._learning_write = self._pending_write = None
         self._started = False
         self._temperature_check = None
 
@@ -259,11 +285,14 @@ class OhmigoRelayGuard:
     @callback
     def async_guard_state_changed(self) -> None:
         """Re-evaluate immediately when the user arms/disarms the guard."""
+        self._learning_write = self._pending_write = None
         self._schedule_check("guard_state")
 
     @callback
     def _on_watched_state_change(self, event) -> None:
         new_state = event.data.get("new_state")
+        if new_state is None or new_state.state != "on":
+            self._learning_write = self._pending_write = None
         if new_state is None:
             return
         self._schedule_check("state_change")
@@ -359,6 +388,7 @@ class OhmigoRelayGuard:
                 self._set_status(eligibility)
                 return
             if self._relay_state() == "on":
+                self._learning_write = self._pending_write
                 if was_active:
                     self._set_status(_STATUS_HEALTHY)
                     return
@@ -430,6 +460,8 @@ class OhmigoRelayGuard:
         )
 
     def _set_status(self, status: str) -> None:
+        if status not in (_STATUS_HEALTHY, _STATUS_TEMPERATURE):
+            self._learning_write = None
         if status == self._status:
             return
         self._status = status

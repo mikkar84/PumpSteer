@@ -2921,10 +2921,7 @@ class PumpSteerSensor(RestoreEntity):
             )
             entity = cfg.get("ohmigo_entity")
             healthy = bool(
-                entity
-                and guard
-                and guard.recovery_active()
-                and guard.status == "healthy"
+                entity and guard and guard.learning_confirmed(self._ohmigo_last_push)
             )
             state = self.hass.states.get(entity) if healthy else None
             value = reported = None
