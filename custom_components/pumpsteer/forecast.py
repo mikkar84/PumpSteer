@@ -16,6 +16,7 @@ used only when ThermalOutlook cannot be built.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -93,8 +94,9 @@ def _as_float(value: Any) -> Optional[float]:
     try:
         if value in (None, "", "unknown", "unavailable", "None"):
             return None
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -375,13 +377,17 @@ def analyze_thermal_outlook(
             preheat_strength=0.0,
         )
 
-    # Split into night (22–06) and day (06–22) based on forecast timestamp hour.
+    # Split into night (22–06) and day (06–22) in Home Assistant local time.
     night_temps: list[float] = []
     day_temps: list[float] = []
     for point in points:
         if point.outdoor_temp is None:
             continue
-        hour = point.timestamp.hour
+        hour = (
+            point.timestamp.astimezone(dt_util.DEFAULT_TIME_ZONE).hour
+            if point.timestamp.tzinfo
+            else point.timestamp.hour
+        )
         if hour >= 22 or hour < 6:
             night_temps.append(point.outdoor_temp)
         else:

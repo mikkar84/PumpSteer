@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
+from .timing import elapsed_seconds
 from .utils import safe_float
 
 
@@ -33,6 +34,10 @@ def normalize_slots(response, area):
         result.append(
             {"start": start.isoformat(), "end": end.isoformat(), "value": price / 1000}
         )
+    # Sort before validating the cache, including both offsets of a repeated hour.
+    result.sort(
+        key=lambda row: datetime.fromisoformat(row["start"]).astimezone(timezone.utc)
+    )
     return result
 
 
@@ -129,7 +134,7 @@ class NordPoolPrices:
             previous = self.attempts.get(key)
             if valid_day(self.days.get(key, []), now, day):
                 continue
-            if previous is not None and 0 <= (now - previous).total_seconds() < 900:
+            if previous is not None and 0 <= elapsed_seconds(now, previous) < 900:
                 continue
             self.attempts[key] = now
             slots = await async_fetch_day(hass, entry_id, day, area)

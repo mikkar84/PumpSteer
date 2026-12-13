@@ -17,9 +17,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import StateType
 
-from .forecast_validation import ForecastValidation
-from .thermal_model import ThermalModel
-
 from .const import SAVINGS_KWH_OPTION
 from .control import PIController
 from .electricity_price import (
@@ -29,6 +26,7 @@ from .electricity_price import (
     classify_price_list,
     filter_short_peaks,
 )
+from .forecast_validation import ForecastValidation
 from .holiday import async_update_holiday
 from .nordpool_prices import NordPoolPrices
 from .ohmigo import async_push_ohmigo
@@ -62,12 +60,14 @@ from .settings import (
     PREHEAT_HEADROOM_BY_AGGRESSIVENESS,
     PREHEAT_ON_MISSING_FORECAST,
     PRICE_LOOKAHEAD_HOURS,
-    RAMP_OUT_FACTOR,
     RAMP_MAX_MINUTES,
     RAMP_MIN_MINUTES,
+    RAMP_OUT_FACTOR,
     RAMP_SCALE,
     STARTUP_REPORT_GRACE_MINUTES,
 )
+from .thermal_model import ThermalModel
+from .timing import elapsed_seconds
 from .utils import (
     compute_price_slot_index,
     detect_price_interval_minutes,
@@ -224,7 +224,7 @@ class PumpSteerSensor(RestoreEntity):
         self._remove_update_listener = None
 
         self._attr_unique_id = config_entry.entry_id
-        # Keep the legacy default ID used by notifications before registration.
+        # Keep the legacy default ID for existing dashboards.
         # HA still resolves existing (including user-renamed) entities by unique_id.
         self.entity_id = "sensor.pumpsteer"
         self._forecast_available_last: Optional[bool] = None
@@ -488,8 +488,9 @@ class PumpSteerSensor(RestoreEntity):
         if cutoff is None:
             return None
         try:
-            expired = dt_util.now() - cutoff >= timedelta(
-                minutes=STARTUP_REPORT_GRACE_MINUTES
+            expired = (
+                elapsed_seconds(dt_util.now(), cutoff)
+                >= STARTUP_REPORT_GRACE_MINUTES * 60
             )
         except TypeError:
             # Naive/aware mismatch: keep the conservative cutoff.
@@ -1134,7 +1135,7 @@ class PumpSteerSensor(RestoreEntity):
         ):
             return
         if self._last_bootstrap_attempt is not None:
-            elapsed = (now - self._last_bootstrap_attempt).total_seconds()
+            elapsed = elapsed_seconds(now, self._last_bootstrap_attempt)
             if 0 <= elapsed < 900:
                 self._attributes["recovery_status"] = "bootstrap_cooldown"
                 return
@@ -1142,7 +1143,7 @@ class PumpSteerSensor(RestoreEntity):
         source = "cached_outdoor"
         cached = self._last_valid_outdoor
         if cached is not None and cached[0] == cfg.get("real_outdoor_entity"):
-            if 0 <= (now - cached[2]).total_seconds() <= 1800:
+            if 0 <= elapsed_seconds(now, cached[2]) <= 1800:
                 fallback = safe_float(cached[1], MIN_FAKE_TEMP, MAX_FAKE_TEMP)
         if fallback is None:
             source = "weather"
@@ -1288,7 +1289,7 @@ class PumpSteerSensor(RestoreEntity):
         if self._brake_last_t is None:
             dt_seconds = _BRAKE_RAMP_MAX_DT_SECONDS
         else:
-            dt_seconds = max((now - self._brake_last_t).total_seconds(), 1.0)
+            dt_seconds = max(elapsed_seconds(now, self._brake_last_t), 1.0)
             dt_seconds = min(dt_seconds, _BRAKE_RAMP_MAX_DT_SECONDS)
 
         self._brake_last_t = now
@@ -1300,7 +1301,7 @@ class PumpSteerSensor(RestoreEntity):
         else:
             hold_active = (
                 self._brake_last_expensive_t is not None
-                and (now - self._brake_last_expensive_t).total_seconds()
+                and elapsed_seconds(now, self._brake_last_expensive_t)
                 < hold_minutes * 60.0
             )
             if not hold_active:
@@ -1641,7 +1642,7 @@ class PumpSteerSensor(RestoreEntity):
         _cfg_price = cfg.get("electricity_price_entity")
         if _cfg_weather and _cfg_price:
             try:
-                from .forecast import async_build_forecast, analyze_thermal_outlook
+                from .forecast import analyze_thermal_outlook, async_build_forecast
 
                 _outlook_points = await async_build_forecast(
                     self.hass,
@@ -2866,7 +2867,7 @@ class ThermalOutlookSensor(SensorEntity):
 
     async def async_update(self) -> None:
         """Fetch forecast and compute ThermalOutlook."""
-        from .forecast import async_build_forecast, analyze_thermal_outlook
+        from .forecast import analyze_thermal_outlook, async_build_forecast
 
         cfg = {**self._config_entry.data, **self._config_entry.options}
         weather_entity = cfg.get("weather_entity")

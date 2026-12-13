@@ -101,8 +101,9 @@ def async_setup_notifications(hass: HomeAssistant, entry: ConfigEntry):
 
     main_entity_id = _get_main_sensor_entity_id(hass, entry)
     if not main_entity_id:
-        # Entity not yet registered at setup time — fall back to slug-based ID.
-        main_entity_id = "sensor.pumpsteer"
+        # A guessed ID could belong to a different installation.
+        _LOGGER.warning("No registered control sensor for %s", entry.entry_id)
+        return None
 
     _LOGGER.debug("PumpSteer notifications watching: %s", main_entity_id)
     last_sent_by_mode: dict[str, float] = {}

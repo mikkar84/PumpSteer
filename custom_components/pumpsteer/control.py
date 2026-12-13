@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+from .timing import elapsed_seconds
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -82,7 +84,7 @@ class PIController:
         if self._last_time is None:
             dt_minutes = 1.0
         else:
-            dt_seconds = (update_time - self._last_time).total_seconds()
+            dt_seconds = elapsed_seconds(update_time, self._last_time)
             dt_minutes = max(dt_seconds / 60.0, 0.01)
         self._last_time = update_time
 

@@ -46,7 +46,11 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                 errors = {**entity_errors}
 
                 if not errors:
-                    return self.async_create_entry(title="", data={**user_input})
+                    # Clearing the optional weather selector must override setup data.
+                    options = dict(user_input)
+                    if "weather_entity" in entry.data:
+                        options.setdefault("weather_entity", None)
+                    return self.async_create_entry(title="", data=options)
 
             except Exception as err:
                 _LOGGER.exception("Options flow save failed: %s", err)
