@@ -11,6 +11,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.1]
+
+- Compare room learning feedback with the last successful Ohmigo dispatch. Report feedback status and elapsed training time. Control outputs, safety checks and MPC observation remain unchanged.
+
 ## [2.6.0]
 
 - Added passive room response learning, paired 1/3/6-hour forecast errors and measured comfort coverage. The admin reset clears response history too. PI, relay protection and observation-only MPC are unchanged.

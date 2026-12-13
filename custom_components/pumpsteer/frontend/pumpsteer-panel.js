@@ -270,6 +270,17 @@ function heatView(data, sv = true) {
   const bar=(label,value,total,color,suffix)=>`<div style="margin:10px 0">${label} · <strong>${suffix}</strong>
     <div style="background:#87949a30;border-radius:6px;overflow:hidden;height:9px"><div style="height:100%;width:${Math.max(0,Math.min(100,100*value/total))}%;background:${color}"></div></div></div>`;
   const duration=m=>Math.floor(Math.round(m)/60)+" h "+Math.round(m)%60+" min";
+  const feedback = {
+    guard:tr("Väntar på aktivt reläskydd.","Waiting for a healthy relay guard."),
+    dispatch:tr("Väntar på en lyckad skrivning till Ohmigo.","Waiting for a successful Ohmigo write."),
+    stale:tr("Aktuell återkoppling saknas.","No recent feedback."),
+    pending:tr("Väntar på svar från Ohmigo.","Waiting for Ohmigo feedback."),
+    mismatch:tr("Återläst värde avviker från skickat värde.","Feedback differs from sent value."),
+    summer:tr("Utanför värmedrift.","Outside heating operation."),
+    held:tr("Oförändrat värde vid upprepad skrivning.","Unchanged value on repeated write."),
+    matched:tr("Återkoppling stämmer.","Feedback matches.")
+  };
+  const status=Object.hasOwn(feedback,data.feedback)?feedback[data.feedback]:"";
   let html=`<h3>${labels[n("mode")]||tr("Värme","Heating")}</h3>
     <p>${tr("Inne","Room")} <b>${temp(room)}</b> · ${tr("Mål","Target")} ${temp(target)} ${n("price")===null?"":" · "+fmt(n("price"))+" SEK/kWh"}</p>
     <div style="position:relative;background:#899bad33;border-radius:8px;height:16px;margin:14px 0">
@@ -279,7 +290,7 @@ function heatView(data, sv = true) {
     ${tr("Komfortzon","Comfort band")} ${fmt(target-.5)}–${temp(target+.5)} · ${tr("MPC observerar","MPC observes only")}
     <h3>${tr("Hur bra stämmer prognosen?","Forecast accuracy")}</h3>
     <p>${fmt(count)} ${tr("träningspunkter, varav","training samples, including")} ${fmt(n("pauses"))} ${tr("med värmepaus","during pauses")}.
-    ${n("active")===1?tr("Samlar mätningar.","Collecting readings."):tr("Pausad. Väntar på verifierat styrvärde och värmedrift.","Paused until heating and control feedback are verified.")}</p>
+    ${status} ${n("active")===1?tr("Mätintervall","Sampling interval")+" · "+fmt(Math.floor((n("interval_seconds")||0)/60))+" min":tr("Pausad.","Paused.")}</p>
     <p>${tr("Prognosen antar fortsatt temperaturtrend. Minst 96 punkter totalt och 12 i aktuell driftform krävs. Lägre medelfel är bättre.","Assumes the current trend continues. Requires 96 samples and 12 in the current regime. Lower mean absolute error is better.")}</p>`;
   for(const h of [1,3,6]){
     const a=n("now"+h), b=n("prev"+h), c=n("base"+h), limit=Math.max(.1,a,b,c);
