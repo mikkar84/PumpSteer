@@ -490,3 +490,11 @@ Controls what happens when forecast data is unavailable:
 
 The default `False` is safer: it avoids unnecessary preheating if the weather entity
 is misconfigured or temporarily unavailable.
+
+## Spinnis 2.4.0 observations
+
+Select **on_off** for a fixed-output compressor or **modulating** for a variable-output simulation in integration options. The Thermos MPC chart requires active price control, hourly weather and at least three hours of continuous SEK/kWh prices. Heat bars are simulated fractions. Neither strategy controls the pump.
+
+For on/off calibration, select a binary sensor that stays on only during full-power space heating. Exclude domestic hot water, defrost and auxiliary heat. Leave it empty if no reliable signal exists. A fitted cooling model and ten uninterrupted 15–60 minute samples with outdoor changes of at most 1 °C are required. Until then, and for modulation, the model assumes 1.5 °C/h. Validation compares subsequent full-heat predictions with measurements before learning from them. MAE measures absolute error and positive bias means the room was warmer than predicted. These metrics cover observed heating intervals only. The last 120 samples and errors are held in memory and cleared on restart, ML reset or source/strategy change.
+
+For optional Pulse estimates, select a W or kW power sensor and enter the measured compressor power step above 250 W. Matching changes must persist for 15 seconds. Gaps over 30 seconds invalidate an open run. Other loads may resemble compressor starts. Only matched runs contribute to mean runtime. Pulse is independent of calibration and control.

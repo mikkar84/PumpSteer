@@ -165,6 +165,7 @@ class PumpSteerSensor(RestoreEntity):
         self._thermal_model = ThermalModel()
         self._forecast_validation = ForecastValidation()
         self._forecast_anchor = None
+        self._forecast_sources = None
         self._pulse_detector = None
         self._pulse_config = None
         self._pulse_unsub = None
@@ -523,7 +524,7 @@ class PumpSteerSensor(RestoreEntity):
 
             from .power_signature import PowerSignature
 
-            self._pulse_detector = PowerSignature(step)
+            self._pulse_detector = PowerSignature(step, min(250, step * 0.25))
             self._pulse_unsub = async_track_state_change_event(
                 self.hass, [entity], self._pulse_event
             )
@@ -557,34 +558,59 @@ class PumpSteerSensor(RestoreEntity):
             return {"status": "not_configured"}
         if detector.last_time is not None and now.timestamp() - detector.last_time > 30:
             detector.invalidate()
-        return {"status": "observation", **detector.diagnostics()}
+        return {
+            "status": "waiting" if detector.last_time is None else "observation",
+            **detector.diagnostics(),
+        }
 
     def _observe_forecast(self, now, indoor, outdoor, cfg) -> None:
         """Calibrate only with an independent, continuous space-heating signal."""
         entity = cfg.get("space_heating_entity")
-        state = self.hass.states.get(entity) if entity else None
+        sources = (
+            entity,
+            cfg.get("indoor_temp_entity"),
+            cfg.get("real_outdoor_entity"),
+            cfg.get("mpc_strategy", "on_off"),
+        )
+        if self._forecast_sources != sources:
+            self._forecast_validation = ForecastValidation()
+            self._forecast_anchor = None
+            self._forecast_sources = sources
+        state = (
+            self.hass.states.get(entity)
+            if entity and entity.startswith("binary_sensor.")
+            else None
+        )
         if (
             state is None
             or state.state != "on"
+            or state.attributes.get("restored")
             or not self._thermal_model.is_valid
+            or sources[-1] != "on_off"
+            or indoor is None
+            or outdoor is None
         ):
             self._forecast_anchor = None
             return
-        anchor = self._forecast_anchor
-        if anchor is None:
-            self._forecast_anchor = (now, indoor, outdoor, self._thermal_model.k)
+        stamp = now.timestamp()
+        current = (stamp, indoor, outdoor, self._thermal_model.k)
+        if self._forecast_anchor is None:
+            self._forecast_anchor = current
             return
-        start, initial, outside, k = anchor
-        hours = (now - start).total_seconds() / 3600
-        if state.last_changed > start or abs(outdoor - outside) > 1:
-            self._forecast_anchor = None
+        start, initial, outside, k = self._forecast_anchor
+        hours = (stamp - start) / 3600
+        if (
+            state.last_changed.timestamp() > start
+            or abs(outdoor - outside) > 1
+            or hours <= 0
+        ):
+            self._forecast_anchor = current
             return
         if hours < 0.25:
             return
-        self._forecast_anchor = (now, indoor, outdoor, self._thermal_model.k)
-        self._forecast_validation.observe(
-            initial, indoor, (outside + outdoor) / 2, k, hours, True
-        )
+        self._forecast_anchor = current
+        # Freeze the weather input at forecast time to avoid hindsight bias.
+        self._forecast_validation.observe(initial, indoor, outside, k, hours, True)
 
     def _cfg(self) -> Dict[str, Any]:
         return {**self._config_entry.data, **self._config_entry.options}
@@ -1371,6 +1397,9 @@ class PumpSteerSensor(RestoreEntity):
                 "thermal_reset_at": dt_util.now().isoformat(),
             }
         )
+        self._attributes["forecast_validation"] = (
+            self._forecast_validation.diagnostics()
+        )
         self._empc_observation = {"status": "learning_reset"}
         self._attributes["empc_observation"] = self._empc_observation
         self.async_write_ha_state()
@@ -1467,6 +1496,8 @@ class PumpSteerSensor(RestoreEntity):
         aggressiveness = self._aggressiveness(cfg)
         house_inertia = self._house_inertia(cfg)
 
+        if indoor is None or outdoor is None:
+            self._forecast_anchor = None
         self._thermal_model.record_temp(now, indoor)
 
         if indoor is None or outdoor is None:
@@ -1621,7 +1652,11 @@ class PumpSteerSensor(RestoreEntity):
             except Exception as _err:
                 _LOGGER.debug("ThermalOutlook computation failed: %s", _err)
 
-        self._observe_forecast(now, indoor, outdoor, cfg)
+        try:
+            self._observe_forecast(now, indoor, outdoor, cfg)
+        except Exception:
+            self._forecast_anchor = None
+            _LOGGER.debug("Forecast validation unavailable", exc_info=True)
 
         # Observation only: this result is never read by the control state machine.
         if thermos:
@@ -1650,17 +1685,25 @@ class PumpSteerSensor(RestoreEntity):
                 elif sum(step.hours for step in steps) < 3:
                     self._empc_observation = {"status": "insufficient_forecast"}
                 else:
+                    validation = self._forecast_validation.diagnostics()
+                    on_off = cfg.get("mpc_strategy", "on_off") == "on_off"
+                    rate = (
+                        validation["heat_rate"]
+                        if on_off and self._thermal_model.is_valid
+                        else None
+                    )
                     self._empc_observation = plan(
                         indoor,
                         target,
                         steps,
                         self._thermal_model.k,
                         aggressiveness,
-                        on_off=cfg.get("mpc_strategy", "on_off") != "modulating",
+                        heat_rate=rate or 1.5,
+                        on_off=on_off,
                     )
-                    self._empc_observation["forecast_validation"] = (
-                        self._forecast_validation.diagnostics()
-                    )
+                    if rate and self._empc_observation["status"] == "observation":
+                        self._empc_observation["model"] = "calibrated_heat_rate"
+                    self._empc_observation["forecast_validation"] = validation
                     self._empc_observation["forecast_start"] = now.isoformat()
                     self._empc_observation["cooling_model_valid"] = (
                         self._thermal_model.is_valid
@@ -2688,6 +2731,8 @@ class PumpSteerSensor(RestoreEntity):
                 else None
             ),
             "price_plan": self._price_plan,
+            "forecast_validation": self._forecast_validation.diagnostics(),
+            "mpc_strategy": self._cfg().get("mpc_strategy", "on_off"),
             "pulse_observation": self._pulse_diagnostics(now),
             "empc_observation": getattr(
                 self, "_empc_observation", {"status": "disabled"}

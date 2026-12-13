@@ -106,6 +106,12 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                         }
                     ),
                     vol.Optional(
+                        "space_heating_entity",
+                        description={
+                            "suggested_value": current_data.get("space_heating_entity")
+                        },
+                    ): selector({"entity": {"domain": "binary_sensor"}}),
+                    vol.Optional(
                         "pulse_power_entity",
                         description={
                             "suggested_value": current_data.get("pulse_power_entity")
@@ -287,7 +293,16 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
         if str(cooldown) not in {str(value) for value in NOTIFICATION_COOLDOWN_CHOICES}:
             errors[NOTIFICATION_COOLDOWN_OPTION] = "invalid_notification_setting"
 
+        heat = user_input.get("space_heating_entity")
+        if heat and (
+            not heat.startswith("binary_sensor.") or not self._entity_exists(heat)
+        ):
+            errors["space_heating_entity"] = "entity_not_found"
+        if user_input.get("mpc_strategy", "on_off") not in ("on_off", "modulating"):
+            errors["mpc_strategy"] = "invalid_strategy"
         power = user_input.get("pulse_power_entity")
+        if power and not 250 < user_input.get("compressor_step_w", 0) <= 10000:
+            errors["compressor_step_w"] = "invalid_step"
         if power and not self._entity_exists(power):
             errors["pulse_power_entity"] = "entity_not_found"
 

@@ -11,5 +11,21 @@
         "name": "Styrtemperatur"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "mpc_strategy": "MPC-modell (endast observation)",
+          "space_heating_entity": "Rumsvärme vid full effekt, aldrig varmvatten (valfri)",
+          "pulse_power_entity": "Pulse – total effekt i W eller kW (valfri)",
+          "compressor_step_w": "Uppmätt effektsteg för kompressorn"
+        }
+      }
+    },
+    "error": {
+      "invalid_strategy": "Ogiltig MPC-modell",
+      "invalid_step": "Ange ett uppmätt steg över 250 W, högst 10 000 W."
+    }
   }
 }

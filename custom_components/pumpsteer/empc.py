@@ -61,7 +61,7 @@ def plan(
     states = {(round(indoor * 100), -1, 0): (0.0, indoor, [], [], 0.0)}
     for s in steps:
         next_states = {}
-        decay = math.exp(-cooling_k * s.hours)
+
         fractions = (0.0, 1.0) if on_off else (0.0, 0.25, 0.5, 0.75, 1.0)
         for cost, temp, actions, temps, run in states.values():
             for fraction in fractions:
@@ -70,8 +70,9 @@ def plan(
                     continue
                 prior_run = 0.0 if switched else run
                 new_run = min(minimum_run_hours, s.hours + prior_run)
-                equilibrium = s.outdoor + heat_rate * fraction / cooling_k
-                new = equilibrium + (temp - equilibrium) * decay
+                new = predict_temperature(
+                    temp, s.outdoor, cooling_k, heat_rate, fraction, s.hours
+                )
                 if not floor <= new <= ceiling:
                     continue
                 # Penalize temperature deviation and marginal energy proxy.
@@ -97,7 +98,11 @@ def plan(
         states = next_states
     # Require recovery to at least the initial state or target (within 0.1 C).
     terminal = min(indoor, target) - 0.1
-    feasible = [v for v in states.values() if v[1] >= terminal]
+    feasible = [
+        v
+        for v in states.values()
+        if v[1] >= terminal and (not on_off or v[4] + 1e-8 >= minimum_run_hours)
+    ]
     if not feasible:
         return {"status": "no_terminal_recovery"}
     score, _, actions, temps, _ = min(
@@ -134,5 +139,5 @@ def predict_temperature(
     hours: float,
 ) -> float:
     """Predict temperature for a known, externally observed heat fraction."""
-    equilibrium = outdoor + heat_rate * heat_fraction / cooling_k
-    return equilibrium + (indoor - equilibrium) * math.exp(-cooling_k * hours)
+    gain = -math.expm1(-cooling_k * hours) / cooling_k
+    return indoor + ((outdoor - indoor) * cooling_k + heat_rate * heat_fraction) * gain

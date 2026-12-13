@@ -1,8 +1,10 @@
 """Independent one-step thermal validation, never used for actuator control."""
 
-from math import exp, isfinite
+from math import expm1, isfinite
 from statistics import median
 from collections import deque
+
+from .empc import predict_temperature
 
 
 class ForecastValidation:
@@ -15,16 +17,20 @@ class ForecastValidation:
     def observe(self, indoor, actual, outdoor, k, hours, space_heat):
         if space_heat is not True:
             return
-        if not all(isfinite(x) for x in (indoor, actual, outdoor, k, hours)):
+        if not all(
+            isinstance(x, (int, float)) and isfinite(x)
+            for x in (indoor, actual, outdoor, k, hours)
+        ):
             return
         if not 0 < k <= 0.5 or not 0.25 <= hours <= 1:
             return
-        decay = exp(-k * hours)
-        passive = outdoor + (indoor - outdoor) * decay
-        gain = (1 - decay) / k
+        gain = -expm1(-k * hours) / k
+        passive = indoor + (outdoor - indoor) * k * gain
         if len(self.rates) >= 10:
-            predicted = passive + median(self.rates) * gain
-            self.errors.append(abs(actual - predicted))
+            predicted = predict_temperature(
+                indoor, outdoor, k, median(self.rates), 1, hours
+            )
+            self.errors.append(actual - predicted)
         rate = (actual - passive) / gain
         if 0 < rate <= 5:
             self.rates.append(rate)
@@ -34,7 +40,10 @@ class ForecastValidation:
             "heat_rate": median(self.rates) if len(self.rates) >= 10 else None,
             "calibration_samples": len(self.rates),
             "validation_samples": len(self.errors),
+            "validation_bias_c": sum(self.errors) / len(self.errors)
+            if self.errors
+            else None,
             "validation_mae_c": (
-                sum(self.errors) / len(self.errors) if self.errors else None
+                sum(map(abs, self.errors)) / len(self.errors) if self.errors else None
             ),
         }

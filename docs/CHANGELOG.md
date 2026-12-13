@@ -11,6 +11,14 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.4.0]
+
+- Added observation-only MPC with selectable on/off (30-minute minimum periods) and modulating strategies. The chart aligns temperature, comfort limits, price and simulated heat input with actual slot lengths.
+- Calibrate full-output heat gain from a dedicated space-heating signal and compare each subsequent prediction with measured indoor temperature before updating the model.
+- Show cooling and heating sample counts, prediction errors and learning status. Reset clears both thermal models.
+- Added optional passive Pulse estimates for starts, completed runs and mean runtime. Whole-home power never qualifies training samples.
+- PI regulation, Ohmigo outputs and safety protections remain unchanged.
+
 ## [2.3.7]
 
 - Admin-only manual thermal learning reset with confirmation; preserves PI settings and clears the displayed MPC plan.

@@ -45,5 +45,6 @@ def test_on_off_dwell_and_chart_data():
             run = 1
         else:
             run += 1
+    assert run >= 2
     assert result["minimum_temperature"] >= 22.0
     assert result["maximum_temperature"] <= 23.0
