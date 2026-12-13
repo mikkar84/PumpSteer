@@ -78,3 +78,13 @@ def test_pulse_live_units_and_staleness(request):
     assert stale["completed_runs"] == 0
     assert not sensor._forecast_validation.rates
     assert not sensor.hass.services.calls
+
+
+def test_safe_mode_interrupts_heating_calibration(request):
+    import asyncio
+
+    sensor, _, clock = request.getfixturevalue("setup_sensor")
+    sensor._forecast_anchor = (clock[0].timestamp(), 20, 0, 0.02)
+    asyncio.run(sensor._enter_safe_mode("test interruption", None, clock[0]))
+    assert sensor._forecast_anchor is None
+    assert not sensor.hass.services.calls

@@ -48,3 +48,21 @@ def test_on_off_dwell_and_chart_data():
     assert run >= 2
     assert result["minimum_temperature"] >= 22.0
     assert result["maximum_temperature"] <= 23.0
+
+
+def test_quarter_slots_use_live_weather_only_until_next_hour():
+    from datetime import datetime, timedelta, timezone
+    from custom_components.pumpsteer.empc import forecast_steps
+
+    start = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+    prices = [
+        {"start": (start + timedelta(minutes=15 * i)).isoformat(), "price": i}
+        for i in range(12)
+    ]
+    now = start + timedelta(minutes=6)
+    weather = {start + timedelta(hours=1): -5}
+    steps = forecast_steps(prices, 15, now, -3, weather)
+    assert [s.outdoor for s in steps] == [-3] * 4 + [-5] * 4
+    assert steps[0].hours == 0.15
+    assert len(forecast_steps(prices[:2] + prices[3:], 15, now, -3, weather)) == 2
+    assert not forecast_steps(prices[1:], 15, now, -3, weather)

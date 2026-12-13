@@ -1071,6 +1071,7 @@ class PumpSteerSensor(RestoreEntity):
     ) -> None:
         self._thermal_model.cancel_validation_session()
         self._thermal_learning_active = False
+        self._forecast_anchor = None
         self._thermal_learning_reason = "safe_mode"
         if not self._safe_mode_warned:
             _LOGGER.warning(
@@ -1236,6 +1237,7 @@ class PumpSteerSensor(RestoreEntity):
 
     async def _temperature_interrupted(self, cfg) -> None:
         self._input_temperatures = {}
+        self._forecast_anchor = None
         # Options invalidation is retried; it must not reset PI/ramp history.
         if self._cfg() != cfg:
             return
@@ -1427,6 +1429,7 @@ class PumpSteerSensor(RestoreEntity):
                     self._input_temperatures = {}
                     self._thermal_model.cancel_validation_session()
                     self._thermal_learning_active = False
+                    self._forecast_anchor = None
                     self._thermal_learning_reason = "update_error"
                     _LOGGER.exception("PumpSteer update failed: %s", err)
                     self._last_pi_result = None
@@ -1551,6 +1554,7 @@ class PumpSteerSensor(RestoreEntity):
                     now,
                 )
                 return
+            self._forecast_anchor = None
             self._price_source = "unavailable"
             self._last_outlook = None
             self._update_thermal_learning(
@@ -1652,6 +1656,10 @@ class PumpSteerSensor(RestoreEntity):
             except Exception as _err:
                 _LOGGER.debug("ThermalOutlook computation failed: %s", _err)
 
+        if not self._temperature_inputs_match(cfg, expected):
+            await self._temperature_interrupted(cfg)
+            return
+
         try:
             self._observe_forecast(now, indoor, outdoor, cfg)
         except Exception:
@@ -1661,25 +1669,16 @@ class PumpSteerSensor(RestoreEntity):
         # Observation only: this result is never read by the control state machine.
         if thermos:
             try:
-                from .empc import Step, plan
+                from .empc import forecast_steps, plan
 
                 weather_by_hour = {
                     point.timestamp: point.outdoor_temp
                     for point in _outlook_points
                     if point.outdoor_temp is not None
                 }
-                steps = []
-                for item in self._price_plan:
-                    start = datetime.fromisoformat(item["start"])
-                    hour = start.replace(minute=0, second=0, microsecond=0)
-                    end = start + timedelta(minutes=interval_minutes)
-                    duration = (end - max(start, now)).total_seconds() / 3600
-                    temperature = weather_by_hour.get(hour)
-                    if temperature is None and start <= now < end:
-                        temperature = outdoor
-                    if temperature is None or duration <= 0:
-                        break
-                    steps.append(Step(item["price"], temperature, duration))
+                steps = forecast_steps(
+                    self._price_plan, interval_minutes, now, outdoor, weather_by_hour
+                )
                 if self._current_price_unit not in ("SEK/kWh", "SEK/kwh"):
                     self._empc_observation = {"status": "unsupported_price_unit"}
                 elif sum(step.hours for step in steps) < 3:

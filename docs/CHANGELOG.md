@@ -13,6 +13,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [2.4.0]
 
+- Use measured outdoor temperature for missing weather in the remaining current-hour slots. Stop at forecast gaps and discard interrupted calibration intervals.
 - Added observation-only MPC with selectable on/off (30-minute minimum periods) and modulating strategies. The chart aligns temperature, comfort limits, price and simulated heat input with actual slot lengths.
 - Calibrate full-output heat gain from a dedicated space-heating signal and compare each subsequent prediction with measured indoor temperature before updating the model.
 - Show cooling and heating sample counts, prediction errors and learning status. Reset clears both thermal models.

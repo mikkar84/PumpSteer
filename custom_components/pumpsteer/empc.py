@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,29 @@ class Step:
     price: float  # SEK/kWh, same source and tariff basis for all steps
     outdoor: float
     hours: float
+
+
+def forecast_steps(price_plan, interval_minutes, now, outdoor, weather_by_hour):
+    """Align consecutive UTC price slots with hourly weather from now onward."""
+    cursor = now.astimezone(timezone.utc)
+    current_hour = cursor.replace(minute=0, second=0, microsecond=0)
+    steps = []
+    for item in price_plan:
+        start = datetime.fromisoformat(item["start"]).astimezone(timezone.utc)
+        end = start + timedelta(minutes=interval_minutes)
+        if not start <= cursor < end or (steps and start != cursor):
+            break
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        temperature = weather_by_hour.get(hour)
+        if temperature is None and hour == current_hour:
+            temperature = outdoor
+        if temperature is None:
+            break
+        steps.append(
+            Step(item["price"], temperature, (end - cursor).total_seconds() / 3600)
+        )
+        cursor = end
+    return steps
 
 
 def plan(
