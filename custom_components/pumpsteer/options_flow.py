@@ -46,7 +46,11 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                 errors = {**entity_errors}
 
                 if not errors:
-                    return self.async_create_entry(title="", data={**user_input})
+                    # Clearing the optional weather selector must override setup data.
+                    options = dict(user_input)
+                    if "weather_entity" in entry.data:
+                        options.setdefault("weather_entity", None)
+                    return self.async_create_entry(title="", data=options)
 
             except Exception as err:
                 _LOGGER.exception("Options flow save failed: %s", err)
@@ -94,6 +98,45 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                             "sensor.elpris_tomorrow",
                         ),
                     ): selector({"entity": {"domain": "sensor"}}),
+                    vol.Optional(
+                        "mpc_strategy",
+                        default=current_data.get("mpc_strategy", "on_off"),
+                    ): selector(
+                        {
+                            "select": {
+                                "options": ["on_off", "modulating"],
+                                "mode": "dropdown",
+                            }
+                        }
+                    ),
+                    vol.Optional(
+                        "space_heating_entity",
+                        description={
+                            "suggested_value": current_data.get("space_heating_entity")
+                        },
+                    ): selector({"entity": {"domain": "binary_sensor"}}),
+                    vol.Optional(
+                        "pulse_power_entity",
+                        description={
+                            "suggested_value": current_data.get("pulse_power_entity")
+                        },
+                    ): selector(
+                        {"entity": {"domain": "sensor", "device_class": "power"}}
+                    ),
+                    vol.Optional(
+                        "compressor_step_w",
+                        default=current_data.get("compressor_step_w", 0),
+                    ): selector(
+                        {
+                            "number": {
+                                "min": 0,
+                                "max": 10000,
+                                "step": 50,
+                                "unit_of_measurement": "W",
+                                "mode": "box",
+                            }
+                        }
+                    ),
                     vol.Optional(
                         "notify_service",
                         default=current_data.get("notify_service", ""),
@@ -253,6 +296,19 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
         cooldown = user_input.get(NOTIFICATION_COOLDOWN_OPTION, "0")
         if str(cooldown) not in {str(value) for value in NOTIFICATION_COOLDOWN_CHOICES}:
             errors[NOTIFICATION_COOLDOWN_OPTION] = "invalid_notification_setting"
+
+        heat = user_input.get("space_heating_entity")
+        if heat and (
+            not heat.startswith("binary_sensor.") or not self._entity_exists(heat)
+        ):
+            errors["space_heating_entity"] = "entity_not_found"
+        if user_input.get("mpc_strategy", "on_off") not in ("on_off", "modulating"):
+            errors["mpc_strategy"] = "invalid_strategy"
+        power = user_input.get("pulse_power_entity")
+        if power and not 250 < user_input.get("compressor_step_w", 0) <= 10000:
+            errors["compressor_step_w"] = "invalid_step"
+        if power and not self._entity_exists(power):
+            errors["pulse_power_entity"] = "entity_not_found"
 
         # weather_entity is optional — validate only if set
         weather = user_input.get("weather_entity")

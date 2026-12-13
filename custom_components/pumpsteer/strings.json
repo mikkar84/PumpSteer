@@ -47,7 +47,11 @@
           "notification_level": "Price notification level",
           "notification_cooldown_minutes": "Repeat notification cooldown",
           "savings_kwh_per_c_hour": "Estimated savings: kWh per °C and hour",
-          "show_panel": "Show PumpSteer panel in the sidebar"
+          "show_panel": "Show PumpSteer panel in the sidebar",
+          "mpc_strategy": "MPC model (observation only)",
+          "space_heating_entity": "Full-output space heat, excluding hot water (optional)",
+          "pulse_power_entity": "Pulse – total power in W or kW (optional)",
+          "compressor_step_w": "Measured compressor power step"
         },
         "data_description": {
           "pid_kp": "How strongly PumpSteer reacts to current temperature error. Typical range: 2.0 to 5.0.",
@@ -76,7 +80,9 @@
       "entity_unavailable": "Entity unavailable",
       "invalid_range": "Min brake strength cannot be higher than max brake strength",
       "unknown": "An unknown error occurred",
-      "invalid_notification_setting": "Invalid notification setting"
+      "invalid_notification_setting": "Invalid notification setting",
+      "invalid_strategy": "Invalid MPC model",
+      "invalid_step": "Enter a measured step above 250 W and up to 10,000 W."
     }
   },
   "entity": {

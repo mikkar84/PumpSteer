@@ -11,6 +11,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from .settings import MAX_REASONABLE_TEMP, MIN_REASONABLE_TEMP
+from .timing import elapsed_seconds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -274,7 +275,7 @@ def get_recovery_weather_temperature(
     if not isinstance(stamp, datetime):
         return None
     try:
-        if not 0 <= (now - stamp).total_seconds() <= 3600:
+        if not 0 <= elapsed_seconds(now, stamp) <= 3600:
             return None
     except TypeError:
         return None

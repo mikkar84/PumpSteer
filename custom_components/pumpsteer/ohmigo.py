@@ -14,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .settings import OHMIGO_DEFAULT_INTERVAL_MINUTES, OHMIGO_HYSTERESIS_C
+from .timing import elapsed_seconds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ async def async_push_modbus(
     )
     now = dt_util.now()
     if last_push_time is not None:
-        elapsed = (now - last_push_time).total_seconds() / 60.0
+        elapsed = elapsed_seconds(now, last_push_time) / 60.0
         if elapsed < interval_minutes:
             return last_push_time
 
@@ -170,7 +171,7 @@ async def async_push_ohmigo(
     )
     now = dt_util.now()
     if last_push_time is not None:
-        elapsed = (now - last_push_time).total_seconds() / 60.0
+        elapsed = elapsed_seconds(now, last_push_time) / 60.0
         if elapsed < interval_minutes:
             return last_push_time
 

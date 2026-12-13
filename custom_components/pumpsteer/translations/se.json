@@ -42,7 +42,11 @@
           "notification_level": "Prisnotiser",
           "notification_cooldown_minutes": "Spärrtid för upprepade prisnotiser",
           "savings_kwh_per_c_hour": "Uppskattad besparing: kWh per °C och timme",
-          "show_panel": "Visa PumpSteer-panel i sidomenyn"
+          "show_panel": "Visa PumpSteer-panel i sidomenyn",
+          "mpc_strategy": "MPC-modell (endast observation)",
+          "space_heating_entity": "Rumsvärme vid full effekt, aldrig varmvatten (valfri)",
+          "pulse_power_entity": "Pulse – total effekt i W eller kW (valfri)",
+          "compressor_step_w": "Uppmätt effektsteg för kompressorn"
         },
         "data_description": {
           "pid_kp": "Hur kraftigt PumpSteer reagerar på aktuell temperaturdifferens. Typiskt intervall: 2,0 till 5,0.",
@@ -69,7 +73,9 @@
       "required": "Det här fältet är obligatoriskt",
       "entity_not_found": "Entiteten hittades inte",
       "entity_unavailable": "Entiteten är otillgänglig",
-      "invalid_notification_setting": "Ogiltig notisinställning"
+      "invalid_notification_setting": "Ogiltig notisinställning",
+      "invalid_strategy": "Ogiltig MPC-modell",
+      "invalid_step": "Ange ett uppmätt steg över 250 W, högst 10 000 W."
     }
   },
   "entity": {

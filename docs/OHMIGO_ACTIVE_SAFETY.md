@@ -108,3 +108,16 @@ PYTHONDONTWRITEBYTECODE=1 /path/to/isolated-ha/bin/python -B tests/probes/ohmigo
 
 Sources and services in the probe are synthetic and Guard waits are accelerated. It is
 not a physical MQTT/relay test.
+
+### Integration lifecycle test
+
+Run the following in a disposable Python 3.14 environment from the repository root.
+The test uses temporary storage, a loopback HTTP listener on port 18123 and synthetic
+sensors. It checks installation, entity registration, notifications with an occupied
+default sensor ID, options, panel registration and unload.
+
+```bash
+python -m pip install homeassistant==2026.10.1 home-assistant-frontend==20260930.3 fnv-hash-fast==2.0.3 psutil-home-assistant==0.0.1
+python tests/probes/integration_core.py
+node tests/test_panel_observation.cjs
+```

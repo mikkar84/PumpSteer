@@ -27,6 +27,8 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .timing import elapsed_seconds
+
 # Long gaps (restarts, outages) must not be credited as one long sample.
 MAX_SAMPLE_SECONDS: float = 300.0
 
@@ -65,13 +67,14 @@ class SavingsEstimator:
     def update(self, sample: SavingsSample) -> float:
         """Integrate one sample and return the value added by it."""
         previous = self.last_t
-        self.last_t = sample.now
         if previous is None:
+            self.last_t = sample.now
             return 0.0
 
-        dt_s = (sample.now - previous).total_seconds()
+        dt_s = elapsed_seconds(sample.now, previous)
         if dt_s <= 0:
             return 0.0
+        self.last_t = sample.now
         dt_s = min(dt_s, MAX_SAMPLE_SECONDS)
 
         values = (
