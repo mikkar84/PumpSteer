@@ -27,3 +27,12 @@ for (const language of ["sv","en"]) {
   assert.match(panel._diagnostics({pulse_observation:{status:"waiting"}}), /Pulse/);
   assert.doesNotMatch(panel._diagnostics({}), /Pulse/);
 }
+panel._hass = {language:"sv"};
+const discovery = panel._diagnostics({pulse_observation:{status:"observation",discovery:true,suggested_step_w:2200}});
+assert.match(discovery,/Föreslaget effektsteg/);
+assert.doesNotMatch(discovery,/avslutade körningar/);
+const stats = panel._diagnostics({spread_blocked:true,mpc_pi_comparison:{samples:2,mae_c:0.1},pulse_observation:{status:"waiting",discovery:false}});
+assert.match(stats,/Under prisgränsen/);
+assert.match(stats,/PI-drift/);
+assert.match(stats,/Väntar på aktuella/);
+assert.doesNotMatch(stats,/NaN|undefined/);

@@ -75,14 +75,26 @@ async def run(config_dir):
             hass.states.async_set(main, "10", {"mode": "braking"})
             await hass.async_block_till_done()
             sent.assert_awaited_once()
+        hass.states.async_set(
+            "sensor.pulse", "450", {"unit_of_measurement": "W", "device_class": "power"}
+        )
         form = await manager.options.async_init(entry.entry_id)
         assert form["type"] == "form", form
         saved = await manager.options.async_configure(
             form["flow_id"],
-            user_input={**data, "show_panel": True, "mpc_strategy": "modulating"},
+            user_input={
+                **data,
+                "show_panel": True,
+                "mpc_strategy": "modulating",
+                "pulse_power_entity": "sensor.pulse",
+                "compressor_step_w": 0,
+                "minimum_spread_sek": 0.15,
+            },
         )
         assert saved["type"] == "create_entry", saved
         await hass.async_block_till_done()
+        assert entry.options["minimum_spread_sek"] == 0.15
+        assert entry.options["compressor_step_w"] == 0
         assert not {**entry.data, **entry.options}.get("weather_entity")
         assert hass.data["pumpsteer_frontend"]["panel"]
         assert await manager.async_unload(entry.entry_id)

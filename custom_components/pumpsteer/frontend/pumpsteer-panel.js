@@ -726,6 +726,7 @@ class PumpSteerPanel extends HTMLElement {
         </div>
         ${body}
         <div class="small muted note">${t.estimateNote}</div>
+        ${Number.isFinite(attrs.power_limit_w) ? `<div class="small muted">${t === TEXT.sv ? "Effekttak för uppskattningen" : "Estimated shift power limit"}: ${this._fmt(attrs.power_limit_w,0)} W</div>` : ""}
       </section>`;
   }
 
@@ -1115,8 +1116,11 @@ class PumpSteerPanel extends HTMLElement {
     const f = a.forecast_validation || {};
     const p = a.pulse_observation || {};
     const state = p.estimated_compressor_on;
+    const c = a.mpc_pi_comparison || {};
     return `<section class="card">
       <h2>${tr("ML-diagnostik","ML diagnostics")}</h2>
+      ${Number.isFinite(a.price_spread_sek) ? row(tr("Prisskillnad, upp till 6 h","Price spread, up to 6 h"), this._fmt(a.price_spread_sek,3)+" SEK/kWh") : ""}
+      ${a.spread_blocked ? `<p>${tr("Under prisgränsen. Nya prisåtgärder pausas.","Below threshold. New price actions paused.")}</p>` : ""}
       ${row(tr("Inlärningsstatus","Learning status"), a.thermal_learning_reason || "–")}
       ${row(tr("Avsvalning k (1/h)","Cooling k (1/h)"), a.thermal_k_valid ? this._fmt(a.thermal_k,4) : "–")}
       ${row(tr("Mätpunkter / validerade perioder","Samples / validated periods"), this._fmt(a.thermal_k_samples,0)+" / "+this._fmt(a.thermal_validated_sessions,0))}
@@ -1126,11 +1130,21 @@ class PumpSteerPanel extends HTMLElement {
       ${row(tr("Validerade värmeprognoser","Validated heating forecasts"),this._fmt(f.validation_samples,0))}
       ${row(tr("Värmeprognos MAE","Heating forecast MAE"),this._fmt(f.validation_mae_c,3)+" °C")}
       ${row(tr("Systematiskt fel","Heating bias"),this._fmt(f.validation_bias_c,3)+" °C")}
+      ${c.samples ? `<h3>${tr("MPC-prognos under PI-drift","MPC forecast during PI operation")}</h3>
+      ${row(tr("Prognos / uppmätt","Forecast / measured"),this._fmt(c.last_predicted_c,2)+" / "+this._fmt(c.last_actual_c,2)+" °C")}
+      ${row(tr("Medelabsolutfel","Mean absolute error"), this._fmt(c.mae_c,3)+" °C ("+this._fmt(c.samples,0)+")")}` : ""}
     </section>${p.status && p.status !== "not_configured" ? `<section class="card">
       <h2>Pulse · ${tr("Uppskattning","Estimate")}</h2>
-      ${row(tr("Kompressor","Compressor"),state === true ? tr("På","On") : state === false ? tr("Av","Off") : tr("Okänd","Unknown"))}
-      ${row(tr("Starter / avslutade körningar","Starts / completed runs"),this._fmt(p.detected_starts,0)+" / "+this._fmt(p.completed_runs,0))}
-      ${row(tr("Genomsnittlig gångtid","Mean run time"),this._fmt(p.mean_run_minutes)+" min")}
+      ${row(tr("Datatäckning, senaste 24 h","Coverage, last 24 h"),this._fmt(p.coverage_hours_24h,2)+" h ("+this._fmt(p.coverage_percent_24h,1)+" %)")}
+      ${p.status === "waiting" ? `<p>${tr("Väntar på aktuella effektvärden.","Waiting for live power readings.")}</p>` : ""}
+      ${p.discovery ? `
+        ${row(tr("Matchade effektpar","Matched step pairs"),this._fmt(p.candidate_pairs,0))}
+        ${row(tr("Föreslaget effektsteg","Suggested step"),this._fmt(p.suggested_step_w,0)+" W")}
+        <p class="small muted">${tr("Kontrollera förslaget mot verkliga starter innan du anger värdet i inställningarna.","Check against actual starts before entering the value in settings.")}</p>` : `
+        ${row(tr("Kompressor","Compressor"),state === true ? tr("På","On") : state === false ? tr("Av","Off") : tr("Okänd","Unknown"))}
+        ${row(tr("Starter / avslutade körningar","Starts / completed runs"),this._fmt(p.starts_24h,0)+" / "+this._fmt(p.runs_24h,0))}
+        ${row(tr("Gångtid / medel per körning","Runtime / mean per run"),this._fmt(p.runtime_minutes_24h)+" / "+this._fmt(p.mean_run_minutes_24h)+" min")}
+        ${row(tr("Uppskattad el, 24 h","Estimated energy, 24 h"),this._fmt(p.estimated_kwh_24h,2)+" kWh")}`}
       <p class="small muted">${tr("Hushållseffekten kan inte skilja rumsvärme från varmvatten.","Total power cannot distinguish space heating from hot water.")}</p>
     </section>` : ""}`;
   }

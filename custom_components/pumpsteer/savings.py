@@ -53,6 +53,7 @@ class SavingsSample:
     price: float | None
     reference_price: float | None
     kwh_per_c_hour: float
+    power_limit_w: float | None = None
 
 
 @dataclass
@@ -89,7 +90,13 @@ class SavingsEstimator:
         if k == 0.0 or sample.offset_c == 0.0:
             return 0.0
 
-        delta_kwh = k * sample.offset_c * dt_s / 3600.0
+        shifted_kw = k * sample.offset_c
+        # An extreme simulated outdoor offset cannot shift more than the
+        # assumed compressor input. Never infer this bound from household load.
+        if sample.power_limit_w is not None and 250 < sample.power_limit_w <= 10000:
+            limit = sample.power_limit_w / 1000
+            shifted_kw = max(-limit, min(limit, shifted_kw))
+        delta_kwh = shifted_kw * dt_s / 3600.0
         if delta_kwh > 0:
             self.reduced_kwh += delta_kwh
         else:

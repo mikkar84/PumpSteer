@@ -99,6 +99,20 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
                         ),
                     ): selector({"entity": {"domain": "sensor"}}),
                     vol.Optional(
+                        "minimum_spread_sek",
+                        default=current_data.get("minimum_spread_sek", 0),
+                    ): selector(
+                        {
+                            "number": {
+                                "min": 0,
+                                "max": 10,
+                                "step": 0.01,
+                                "unit_of_measurement": "SEK/kWh",
+                                "mode": "box",
+                            }
+                        }
+                    ),
+                    vol.Optional(
                         "mpc_strategy",
                         default=current_data.get("mpc_strategy", "on_off"),
                     ): selector(
@@ -305,7 +319,11 @@ class PumpSteerOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input.get("mpc_strategy", "on_off") not in ("on_off", "modulating"):
             errors["mpc_strategy"] = "invalid_strategy"
         power = user_input.get("pulse_power_entity")
-        if power and not 250 < user_input.get("compressor_step_w", 0) <= 10000:
+        if (
+            power
+            and user_input.get("compressor_step_w", 0) != 0
+            and not 250 < user_input.get("compressor_step_w", 0) <= 10000
+        ):
             errors["compressor_step_w"] = "invalid_step"
         if power and not self._entity_exists(power):
             errors["pulse_power_entity"] = "entity_not_found"

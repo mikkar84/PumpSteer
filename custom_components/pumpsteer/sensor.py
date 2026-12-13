@@ -26,7 +26,7 @@ from .electricity_price import (
     classify_price_list,
     filter_short_peaks,
 )
-from .forecast_validation import ForecastValidation
+from .forecast_validation import ForecastValidation, PlanComparison
 from .holiday import async_update_holiday
 from .nordpool_prices import NordPoolPrices
 from .ohmigo import async_push_ohmigo
@@ -164,6 +164,7 @@ class PumpSteerSensor(RestoreEntity):
         self._pi_precool_paused: bool = False
         self._thermal_model = ThermalModel()
         self._forecast_validation = ForecastValidation()
+        self._comparison = PlanComparison()
         self._forecast_anchor = None
         self._forecast_sources = None
         self._pulse_detector = None
@@ -200,6 +201,8 @@ class PumpSteerSensor(RestoreEntity):
         self._price_source = None
         # Display/estimation only; never read by control decisions.
         self._price_reference: Optional[float] = None
+        self._price_spread = None
+        self._spread_blocked = False
         self._price_plan: List[Dict[str, Any]] = []
 
         # Cache price thresholds once per calendar day per entity.
@@ -284,6 +287,8 @@ class PumpSteerSensor(RestoreEntity):
         """Persist brake ramp state across restarts."""
         from homeassistant.helpers.restore_state import ExtraStoredData
 
+        calibration = self._forecast_validation.snapshot(self._forecast_sources or ())
+
         class _BrakeData(ExtraStoredData):
             def __init__(
                 self,
@@ -301,6 +306,7 @@ class PumpSteerSensor(RestoreEntity):
 
             def as_dict(self):
                 return {
+                    "heating_calibration": calibration,
                     _RESTORE_WAS_BRAKING: self.was_braking,
                     _RESTORE_BRAKE_RAMP: self.brake_ramp,
                     _RESTORE_BRAKE_LAST_T: (
@@ -356,6 +362,10 @@ class PumpSteerSensor(RestoreEntity):
         extra = await self.async_get_last_extra_data()
         if extra is not None:
             data = extra.as_dict()
+            self._forecast_sources = self._source_key(self._cfg())
+            self._forecast_validation.restore(
+                data.get("heating_calibration"), self._forecast_sources
+            )
             # Older timestamps also record pre-brake/precool requests, so they
             # cannot prove that an expensive braking phase actually occurred.
             self._was_braking_last_cycle = data.get(_RESTORE_WAS_BRAKING) is True
@@ -509,7 +519,7 @@ class PumpSteerSensor(RestoreEntity):
         """Attach an optional passive high-frequency power listener."""
         cfg = self._cfg()
         entity = cfg.get("pulse_power_entity")
-        step = safe_float(cfg.get("compressor_step_w"))
+        step = safe_float(cfg.get("compressor_step_w", 0))
         signature = (entity, step)
         if signature == self._pulse_config:
             return
@@ -518,14 +528,16 @@ class PumpSteerSensor(RestoreEntity):
             self._pulse_unsub()
             self._pulse_unsub = None
         self._pulse_detector = None
-        if not entity or step is None or not 250 < step <= 10000:
+        if not entity or step is None or not (step == 0 or 250 < step <= 10000):
             return
         try:
             from homeassistant.helpers.event import async_track_state_change_event
 
             from .power_signature import PowerSignature
 
-            self._pulse_detector = PowerSignature(step, min(250, step * 0.25))
+            self._pulse_detector = PowerSignature(
+                step, min(250, step * 0.25) if step else 250
+            )
             self._pulse_unsub = async_track_state_change_event(
                 self.hass, [entity], self._pulse_event
             )
@@ -540,7 +552,7 @@ class PumpSteerSensor(RestoreEntity):
         if detector is None:
             return
         state = event.data.get("new_state")
-        if state is None:
+        if state is None or state.attributes.get("restored"):
             detector.invalidate()
             return
         watts = safe_float(state.state)
@@ -561,22 +573,28 @@ class PumpSteerSensor(RestoreEntity):
             detector.invalidate()
         return {
             "status": "waiting" if detector.last_time is None else "observation",
-            **detector.diagnostics(),
+            **detector.diagnostics(now.timestamp()),
         }
+
+    @staticmethod
+    def _source_key(cfg):
+        indoor = cfg.get("indoor_temp_entity")
+        return (
+            cfg.get("space_heating_entity"),
+            list(indoor) if isinstance(indoor, (list, tuple)) else indoor,
+            cfg.get("real_outdoor_entity"),
+            cfg.get("mpc_strategy", "on_off"),
+        )
 
     def _observe_forecast(self, now, indoor, outdoor, cfg) -> None:
         """Calibrate only with an independent, continuous space-heating signal."""
         entity = cfg.get("space_heating_entity")
-        sources = (
-            entity,
-            cfg.get("indoor_temp_entity"),
-            cfg.get("real_outdoor_entity"),
-            cfg.get("mpc_strategy", "on_off"),
-        )
+        sources = self._source_key(cfg)
         if self._forecast_sources != sources:
             self._forecast_validation = ForecastValidation()
             self._forecast_anchor = None
             self._forecast_sources = sources
+            self._comparison = PlanComparison()
         state = (
             self.hass.states.get(entity)
             if entity and entity.startswith("binary_sensor.")
@@ -1073,6 +1091,7 @@ class PumpSteerSensor(RestoreEntity):
         self._thermal_model.cancel_validation_session()
         self._thermal_learning_active = False
         self._forecast_anchor = None
+        self._comparison.pending = None
         self._thermal_learning_reason = "safe_mode"
         if not self._safe_mode_warned:
             _LOGGER.warning(
@@ -1378,6 +1397,7 @@ class PumpSteerSensor(RestoreEntity):
             raise HomeAssistantError("Control update in progress; retry reset.")
         self._thermal_model = ThermalModel()
         self._forecast_validation = ForecastValidation()
+        self._comparison = PlanComparison()
         self._forecast_anchor = None
         self._thermal_learning_active = False
         self._thermal_learning_reason = "manual_reset"
@@ -1400,6 +1420,7 @@ class PumpSteerSensor(RestoreEntity):
                 "thermal_reset_at": dt_util.now().isoformat(),
             }
         )
+        self._attributes["mpc_pi_comparison"] = self._comparison.diagnostics()
         self._attributes["forecast_validation"] = (
             self._forecast_validation.diagnostics()
         )
@@ -1431,6 +1452,7 @@ class PumpSteerSensor(RestoreEntity):
                     self._thermal_model.cancel_validation_session()
                     self._thermal_learning_active = False
                     self._forecast_anchor = None
+                    self._comparison.pending = None
                     self._thermal_learning_reason = "update_error"
                     _LOGGER.exception("PumpSteer update failed: %s", err)
                     self._last_pi_result = None
@@ -1533,6 +1555,19 @@ class PumpSteerSensor(RestoreEntity):
             cfg,
             now,
         )
+        self._price_spread = None
+        self._spread_blocked = False
+        if prices and self._current_price_unit in ("SEK/kWh", "SEK/kwh"):
+            ahead = prices[
+                current_slot : current_slot
+                + max(
+                    1, math.ceil(PRICE_LOOKAHEAD_HOURS * 60 / max(1, interval_minutes))
+                )
+            ]
+            if ahead:
+                self._price_spread = round(max(ahead) - min(ahead), 6)
+                limit = safe_float(cfg.get("minimum_spread_sek"), 0, 10) or 0
+                self._spread_blocked = limit > self._price_spread
         self._price_plan = self._build_price_plan(
             prices, categories, interval_minutes, current_slot, now
         )
@@ -1598,6 +1633,10 @@ class PumpSteerSensor(RestoreEntity):
             )
             return
 
+        # Keep the actual price classification in the chart. Only suppress new
+        # price actions, leaving normal ramp release and comfort logic intact.
+        if self._spread_blocked:
+            categories = [PRICE_NORMAL] * len(prices)
         current_cat = categories[current_slot] if categories else PRICE_NORMAL
 
         lookahead_slots = max(
@@ -2284,6 +2323,9 @@ class PumpSteerSensor(RestoreEntity):
                         reference * scale if reference is not None else None
                     ),
                     kwh_per_c_hour=k if k is not None else DEFAULT_KWH_PER_C_HOUR,
+                    power_limit_w=safe_float(cfg.get("compressor_step_w"), 251, 10000)
+                    if cfg.get("pulse_power_entity")
+                    else None,
                 ),
             )
         except Exception as err:
@@ -2719,6 +2761,19 @@ class PumpSteerSensor(RestoreEntity):
             comfort_floor=extra.get("comfort_floor_c"),
         )
         self._prev_mode = mode
+        try:
+            self._comparison.update(
+                now.timestamp(),
+                extra.get("indoor_temperature"),
+                getattr(self, "_empc_observation", {}),
+                mode == MODE_PI
+                and not extra.get("price_offset_c")
+                and bool(self._price_plan)
+                and self._empc_observation.get("status") == "observation",
+            )
+        except Exception:
+            self._comparison.pending = None
+            _LOGGER.debug("Plan comparison unavailable", exc_info=True)
         self._attributes = {
             "mode": mode,
             "fake_outdoor_temperature": self._state,
@@ -2731,6 +2786,9 @@ class PumpSteerSensor(RestoreEntity):
                 else None
             ),
             "price_plan": self._price_plan,
+            "price_spread_sek": self._price_spread,
+            "spread_blocked": self._spread_blocked,
+            "mpc_pi_comparison": self._comparison.diagnostics(),
             "forecast_validation": self._forecast_validation.diagnostics(),
             "mpc_strategy": self._cfg().get("mpc_strategy", "on_off"),
             "pulse_observation": self._pulse_diagnostics(now),

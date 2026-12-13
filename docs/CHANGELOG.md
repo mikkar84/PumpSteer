@@ -11,6 +11,13 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.5.0]
+
+- Added optional Pulse step discovery and rolling 24-hour coverage, starts, runtime and energy estimates.
+- Restored qualified heating calibration after restart and added first-slot MPC forecasts compared with temperatures observed under PI.
+- Added an optional six-hour price spread threshold for SEK/kWh. Zero preserves existing price control.
+- Limit estimated load shifting to the manually configured compressor step when Pulse is configured. No Pulse reading or MPC plan can command an output.
+
 ## [2.4.0]
 
 - Use elapsed time across daylight saving transitions for PI, output intervals, recovery, ramps and savings. Sort repeated Nord Pool hours before cache validation.
