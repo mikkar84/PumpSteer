@@ -122,6 +122,31 @@ _BRAKE_RAMP_MAX_DT_SECONDS: float = 60.0
 _PREHEAT_RAMP_MAX_DT_SECONDS: float = 300.0
 
 
+def _receiver_report(hass, output, outdoor):
+    """Read an independent outdoor report only from the same HA device."""
+    if not output or not outdoor or output == outdoor:
+        return None
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    actuator = registry.async_get(output)
+    probe = registry.async_get(outdoor)
+    if (
+        not actuator
+        or not actuator.device_id
+        or not probe
+        or probe.device_id != actuator.device_id
+    ):
+        return None
+    state = hass.states.get(outdoor)
+    if not state or state.attributes.get("restored") or not state.last_reported:
+        return None
+    temperature = safe_float(state.state)
+    if temperature is None or not -60 <= temperature <= 60:
+        return None
+    return state.last_reported.timestamp()
+
+
 class PumpSteerSensor(RestoreEntity):
     """
     PumpSteer heat pump controller.
@@ -2868,11 +2893,21 @@ class PumpSteerSensor(RestoreEntity):
                 except (ValueError, TypeError):
                     pass
             sent = self._ohmigo_last_push
+            check_time = dt_util.now().timestamp()
+            device_report = None
+            if (
+                reported is not None
+                and 900 <= check_time - reported < 3600
+                and sent != previous_push
+            ):
+                device_report = _receiver_report(
+                    self.hass, entity, cfg.get("real_outdoor_entity")
+                )
             control, reason = self._history_ml.feedback(
                 previous_push.timestamp() if previous_push else None,
                 sent.timestamp() if sent else None,
                 fake_temp,
-                dt_util.now().timestamp(),
+                check_time,
                 60
                 * float(
                     cfg.get("ohmigo_interval_minutes", OHMIGO_DEFAULT_INTERVAL_MINUTES)
@@ -2880,6 +2915,7 @@ class PumpSteerSensor(RestoreEntity):
                 healthy,
                 value,
                 reported,
+                device_report,
             )
             report = self._history_ml.update(
                 now.timestamp(),
