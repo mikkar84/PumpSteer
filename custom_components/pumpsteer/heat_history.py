@@ -31,10 +31,12 @@ class HeatHistory:
         self.count = self.pauses = 0
         self.samples = []
         self.scores = []
+        self.command = None
         self.anchor = self.last = None
         self.pending = {}
 
     def interrupt(self):
+        self.command = None
         self.anchor = self.last = None
         self.pending.clear()
 
@@ -116,7 +118,48 @@ class HeatHistory:
             self.count += 1
             self.pauses += int(pause)
 
-    def update(self, t, room, target, out, control, mode):
+    def feedback(self, before, sent, proposed, now, interval, healthy, value, reported):
+        """Check feedback against the last dispatched command, never a queued PI value."""
+        if not healthy:
+            self.command = None
+            return None, "guard"
+        if sent is None or not 0 <= now - sent < 900:
+            self.command = None
+            return None, "dispatch"
+        if before != sent:
+            expected = round(proposed * 2) / 2
+            # Repeated successful keepalives may leave the HA number unchanged.
+            held = (
+                self.command is not None
+                and self.command[1] == expected
+                and self.command[2]
+                and self.command[0] == before
+                and 0 < sent - before < 900
+            )
+            self.command = (sent, expected, held)
+        elif now - sent >= interval:
+            self.command = None
+            return None, "dispatch"
+        if not self.command or self.command[0] != sent:
+            return None, "dispatch"
+        _, expected, held = self.command
+        if (
+            not valid(value)
+            or reported is None
+            or not 0 <= now - reported < (3600 if held else 900)
+        ):
+            self.command = (sent, expected, False)
+            return None, "stale"
+        if abs(value - expected) > 0.11:
+            self.command = (sent, expected, False)
+            return (
+                None,
+                "pending" if reported < sent and now - sent < 120 else "mismatch",
+            )
+        self.command = (sent, expected, True)
+        return value, "held" if now - reported >= 900 else "matched"
+
+    def update(self, t, room, target, out, control, mode, reason="unavailable"):
         if not all(map(valid, (room, target, out, t))) or mode not in MODES:
             self.interrupt()
             return {}
@@ -145,8 +188,20 @@ class HeatHistory:
         result = dict(
             mode=MODES.index(mode), room=room, target=target, active=int(active)
         )
+        result["feedback"] = reason if control is None or active else "summer"
         if not active:
-            self.anchor = None
+            # One asynchronous HA echo may arrive after the write. Never
+            # score a training point on that cycle or bridge a regime change.
+            if not (
+                reason == "pending"
+                and self.anchor
+                and self.command
+                and self.anchor[3] == (mode, abs(self.command[1] - 20) <= 0.11)
+                and abs(t - self.command[0]) <= 120
+                and out < 17
+                and (self.command[1] < 17 or self.anchor[3][1])
+            ):
+                self.anchor = None
         else:
             x = [1, (out - room) / 20, (out - control) / 4, int(pause)]
             if self.anchor:
@@ -168,6 +223,7 @@ class HeatHistory:
                     pred = round(room + h * rate, 3)
                     if 5 <= pred <= 35:
                         self.pending.setdefault(h, (t + h * 3600, pred, room))
+        result["interval_seconds"] = int(t - self.anchor[0]) if self.anchor else 0
         result.update(count=self.count, pauses=self.pauses)
         widths = [min(d, end - t + DAY) for end, d, _, _ in self.samples]
         result["minutes"] = round(sum(widths) / 60, 1)

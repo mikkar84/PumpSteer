@@ -49,6 +49,7 @@ from .settings import (
     HOLIDAY_TEMP,
     MAX_FAKE_TEMP,
     MIN_FAKE_TEMP,
+    OHMIGO_DEFAULT_INTERVAL_MINUTES,
     PEAK_FILTER_MIN_DURATION_MINUTES,
     PID_INTEGRAL_CLAMP,
     PID_KD,
@@ -2820,6 +2821,7 @@ class PumpSteerSensor(RestoreEntity):
 
         cfg = self._cfg()
         self._send_savings_sample(now, extra.get("price_offset_c", 0.0), cfg)
+        previous_push = self._ohmigo_last_push
         await self._push_validated_temperature(
             fake_temp,
             cfg,
@@ -2844,37 +2846,41 @@ class PumpSteerSensor(RestoreEntity):
             if self._response_output != cfg.get("ohmigo_entity"):
                 self._history_ml = HeatHistory(self._history_ml.reset)
                 self._response_output = cfg.get("ohmigo_entity")
-            control = None
             guard = (
                 getattr(self.hass, "data", {})
                 .get(DOMAIN, {})
                 .get(self._config_entry.entry_id, {})
                 .get("relay_guard")
             )
-            if (
-                guard
+            entity = cfg.get("ohmigo_entity")
+            healthy = bool(
+                entity
+                and guard
                 and guard.recovery_active()
                 and guard.status == "healthy"
-                and cfg.get("ohmigo_entity")
-                and self._ohmigo_last_push
-                and 0
-                <= dt_util.now().timestamp() - self._ohmigo_last_push.timestamp()
-                < 900
-            ):
-                state = self.hass.states.get(cfg["ohmigo_entity"])
-                if (
-                    state
-                    and not state.attributes.get("restored")
-                    and 0
-                    <= (dt_util.now().timestamp() - state.last_reported.timestamp())
-                    < 900
-                ):
-                    try:
-                        value = float(state.state)
-                        if abs(value - round(fake_temp * 2) / 2) <= 0.11:
-                            control = value
-                    except ValueError:
-                        pass
+            )
+            state = self.hass.states.get(entity) if healthy else None
+            value = reported = None
+            if state and not state.attributes.get("restored") and state.last_reported:
+                try:
+                    value = float(state.state)
+                    reported = state.last_reported.timestamp()
+                except (ValueError, TypeError):
+                    pass
+            sent = self._ohmigo_last_push
+            control, reason = self._history_ml.feedback(
+                previous_push.timestamp() if previous_push else None,
+                sent.timestamp() if sent else None,
+                fake_temp,
+                dt_util.now().timestamp(),
+                60
+                * float(
+                    cfg.get("ohmigo_interval_minutes", OHMIGO_DEFAULT_INTERVAL_MINUTES)
+                ),
+                healthy,
+                value,
+                reported,
+            )
             report = self._history_ml.update(
                 now.timestamp(),
                 extra.get("indoor_temperature"),
@@ -2882,6 +2888,7 @@ class PumpSteerSensor(RestoreEntity):
                 extra.get("outdoor_temperature"),
                 control,
                 mode,
+                reason,
             )
             if report and str(extra.get("current_price_unit")).lower() == "sek/kwh":
                 report["price"] = extra.get("current_price")
