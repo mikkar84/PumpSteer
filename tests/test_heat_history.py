@@ -229,3 +229,51 @@ def test_fresh_companion_reports_support_a_full_interval(monkeypatch):
         val, reason = model.feedback(before, sent, 20, t, 300, True, 20, stamp)
         report = model.update(t, 23.6, 23, -4, val, "braking", reason)
     assert report["count"] == report["pauses"] == 1
+
+
+def test_held_echo_keeps_real_timestamp_without_crossing_command_changes(monkeypatch):
+    from types import SimpleNamespace as NS
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.pumpsteer.sensor import _control_echo
+
+    monkeypatch.setattr(
+        er, "async_get", lambda hass: NS(async_get=lambda key: NS(device_id="g2"))
+    )
+    state = NS(
+        attributes={"unit_of_measurement": "°C"},
+        state="20",
+        last_reported=NS(timestamp=lambda: 4000),
+    )
+    model = HeatHistory()
+    assert not model.confirmed_before(None, 4000, 20)
+    model.feedback(None, 4000, 20, 4000, 300, True, 20, 4000)
+    assert model.confirmed_before(4000, 4000, 10)
+    assert not model.confirmed_before(4000, 4300, 19)
+    assert not model.confirmed_before(4000, 4900, 20)
+    assert not model.confirmed_before(3900, 4000, 20)
+
+    def echo(now, held):
+        return _control_echo(
+            NS(states=NS(get=lambda key: state)),
+            "number.receiver",
+            "sensor.ohmonwifig2_123_outdoor_temperature",
+            20,
+            100,
+            now,
+            held=held,
+        )
+
+    for t in range(4300, 7600, 300):
+        held = model.confirmed_before(t - 300, t, 20)
+        assert held and echo(t, held) == 4000
+        assert model.feedback(t - 300, t, 20, t, 300, True, 20, echo(t, held))[0] == 20
+    assert echo(7500, False) == 100
+    state.state = "18"
+    assert echo(7500, True) is None
+    state.state = "20"
+    assert echo(7600, True) == 100
+    assert model.feedback(7300, 7600, 20, 7600, 300, True, 20, echo(7600, True)) == (
+        None,
+        "stale",
+    )
+    assert not model.confirmed_before(7600, 7600, 20)

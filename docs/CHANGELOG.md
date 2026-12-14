@@ -11,6 +11,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.5]
+
+- Keep the newer matching Ohmigo sensor timestamp for a confirmed, unchanged command during passive learning. The original one-hour limit still applies. No change to PI, relay protection, model storage or observation-only MPC.
+
 ## [2.6.4]
 
 - Keep passive room learning continuous across routine relay checks between verified writes. Only the matching successful write qualifies, with live guard, push, relay and existing feedback checks. No extra commands, changes to PI, or changes to observation-only MPC.

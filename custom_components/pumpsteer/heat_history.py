@@ -118,6 +118,18 @@ class HeatHistory:
             self.count += 1
             self.pauses += int(pause)
 
+    def confirmed_before(self, before, sent, proposed):
+        """Check continuity of an acknowledged write for passive feedback."""
+        if not self.command or not self.command[2] or self.command[0] != before:
+            return False
+        return sent == before or (
+            valid(sent)
+            and valid(before)
+            and 0 < sent - before < 900
+            and valid(proposed)
+            and self.command[1] == round(proposed * 2) / 2
+        )
+
     def feedback(
         self,
         before,

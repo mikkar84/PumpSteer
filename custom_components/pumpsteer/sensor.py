@@ -123,7 +123,7 @@ _BRAKE_RAMP_MAX_DT_SECONDS: float = 60.0
 _PREHEAT_RAMP_MAX_DT_SECONDS: float = 300.0
 
 
-def _control_echo(hass, output, outdoor, value, stamp, now):
+def _control_echo(hass, output, outdoor, value, stamp, now, *, held=False):
     """Use a newer, matching G2 control sensor for passive learning only."""
     if (
         not isinstance(outdoor, str)
@@ -155,7 +155,9 @@ def _control_echo(hass, output, outdoor, value, stamp, now):
     ):
         return stamp
     reported = state.last_reported.timestamp()
-    if not 0 <= now - reported < 900:
+    # A previously confirmed unchanged write may use the existing held
+    # window. Never extend the report time or revive an unverified command.
+    if not stamp < reported <= now or now - reported >= (3600 if held else 900):
         return stamp
     actual = safe_float(state.state)
     if actual is None or not abs(actual - value) <= 0.051:
@@ -2941,6 +2943,11 @@ class PumpSteerSensor(RestoreEntity):
                     value,
                     reported,
                     check_time,
+                    held=self._history_ml.confirmed_before(
+                        previous_push.timestamp() if previous_push else None,
+                        sent.timestamp() if sent else None,
+                        fake_temp,
+                    ),
                 )
             device_report = None
             if (
